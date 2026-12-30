@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- `--days` refuses zero, negative, broken and infinite values with a clear message, instead of starting a run that cannot end well. Thanks to @MakaBaka67! (#64, #109)
+
 ## 0.7.0
 
 - Compare saved simulation reports offline with `compare_reports` or `day365 diff`. Flag new, earlier or more severe findings while counting known ones separately.
