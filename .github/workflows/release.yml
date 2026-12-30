@@ -36,7 +36,7 @@ jobs:
           npm view "day365@$v" version 2>/dev/null | grep -q . || echo "npm=yes" >> "$GITHUB_OUTPUT"
           gh release view "v$v" >/dev/null 2>&1 || echo "github=yes" >> "$GITHUB_OUTPUT"
       - if: steps.new.outputs.npm
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - if: steps.new.outputs.npm
