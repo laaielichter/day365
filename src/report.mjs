@@ -37,6 +37,8 @@ export function report({ year, control, findings }, opt) {
   if (year.nativeClocks.length) next.push('These files ask the database for the time: see databaseClockFiles. Run again with --postgres or --mysql, or say that this part was not simulated.');
   if (blocked.length) next.push('The app tried to reach blockedHosts and could not. Say that this part was not simulated.');
   if (year.tz === 'UTC') next.push('UTC has no daylight saving. Run again in a zone where users live, such as Europe/Amsterdam.');
-  return { ok: !broke.length, days: year.exited ? year.exited.day : year.days, tz: year.tz, requests: year.requests, realSeconds: +(year.realMs / 1000).toFixed(1), blockedHosts: blocked, databaseClockFiles: year.nativeClocks, controlRun: !!control, findings: list, next };
+  const scope = { start: new Date(year.start).toISOString(), days: year.days, probes: opt.probes ?? [],
+    scenario: opt.scenario || null, control: opt.control !== false, postgres: opt.postgres ?? false, mysql: opt.mysql ?? false };
+  return { ok: !broke.length, scope, days: year.exited ? year.exited.day : year.days, tz: year.tz, requests: year.requests, realSeconds: +(year.realMs / 1000).toFixed(1), blockedHosts: blocked, databaseClockFiles: year.nativeClocks, controlRun: !!control, findings: list, next };
 }
 export const hint = (kind) => HINTS[kind];

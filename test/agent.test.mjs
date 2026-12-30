@@ -181,3 +181,49 @@ test('agent batches share cookies, stop early and bracket the first JSON change'
   assert.equal(clean.samples, 3);
   await c.end();
 });
+
+test('diff gates new and earlier failures, keeps known failures and refuses coverage gaps', async t => {
+  const { compare } = await import('../src/compare.mjs');
+  const issue = { kind: 'status', title: 'GET / answers 500 instead of 200 (3 of 10 days)', level: 'break', day: 7, detail: 'private' };
+  const before = { ok: false, tz: 'UTC', days: 10, scope: { start: '2028-01-01', days: 10 }, findings: [issue] };
+  const earlier = { ...before, findings: [{ ...issue, day: 2, title: 'GET / answers 500 instead of 200 (and never recovers)' }] };
+  const clean = { ...before, ok: true, findings: [] };
+  assert.equal(compare(before, before).ok, true);
+  assert.equal(compare(before, before).currentOk, false);
+  assert.equal(compare(before, clean).gone.length, 1);
+  assert.equal(compare(clean, before).added.length, 1);
+  assert.equal(compare(earlier, before).later.length, 1);
+  assert.equal(compare({ ...before, findings: [{ ...issue, level: 'warn' }] }, before).escalated.length, 1);
+  const partial = compare(before, { ...clean, days: 5 });
+  assert.equal(partial.comparable, false);
+  assert.equal(partial.gone.length, 0);
+  assert.equal(partial.unverified.length, 1);
+  assert.equal(compare(before, { ...clean, tz: 'Europe/Amsterdam' }).ok, false);
+  const cwd = folder({ a: JSON.stringify(before), b: JSON.stringify(earlier), c: JSON.stringify({ ...clean, days: 5 }) });
+  const diff = (file) => spawnSync(process.execPath, [bin, 'diff', 'a', file], { cwd, encoding: 'utf8' });
+  assert.equal(diff('a').status, 0);
+  assert.equal(diff('b').status, 1);
+  assert.equal(diff('c').status, 2);
+  const c = client(t);
+  const r = (await c.call('compare_reports', {before: path.join(cwd, 'a'), after: path.join(cwd, 'b')})).structuredContent;
+  assert.equal(r.earlier[0].wasDay, 7);
+  assert.equal(r.earlier[0].day, 2);
+  assert.doesNotMatch(JSON.stringify(r), /private/);
+  await c.end();
+});
+
+test('matrix compares on the fly and rejects dropped checks', async t => {
+  const cwd = folder({ 'app.cjs': `require('node:http').createServer((q,r) => r.end('{"ok":true}')).listen(process.env.PORT)` });
+  const args = ['matrix','--year','2028','--case','leap-day','--tz','UTC','--stable','/ok'];
+  const run = (...extra) => spawnSync(process.execPath, [bin,...args,...extra,'--',process.execPath,'app.cjs'], { cwd, encoding:'utf8' });
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  fs.writeFileSync(path.join(cwd,'base.json'),first.stdout);
+  const second = run('--baseline','base.json');
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(JSON.parse(second.stdout).comparable, true);
+  const c = client(t);
+  const r = (await c.call('run_matrix', {cwd, command:[process.execPath,'app.cjs'], zones:['UTC'], cases:['leap-day'], year:2028, baseline:'base.json'})).structuredContent;
+  assert.equal(r.comparable, false);
+  await c.end();
+});

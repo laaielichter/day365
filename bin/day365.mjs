@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { compare, loadReport } from '../src/compare.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,7 @@ const help = `day365: fast-forward your Node or Python app through a year and se
                 [--probe /account] [--stable /plan/active] -- node server.js
        Repeat --tz, --case, --probe or --stable. --plan needs no command.
        Cases: month-end, feb-end, leap-day, new-year, clock-forward, clock-back
+  day365 diff before.json after.json   compare saved years or matrices
   day365 mcp          MCP server for coding agents
 
 Travel with one app that stays open. Every command answers in JSON:
@@ -48,6 +50,7 @@ Options:
   --allow-net <host>  let the app reach this host (default: only this machine)
   --no-control        skip the control run
   --in-place          use the real folder instead of a copy. Changes your data.
+  --baseline <file>   compare a year or matrix with a saved JSON report
   --json              machine-readable output for agents
   --verbose           show the app's own output
 
@@ -56,7 +59,16 @@ Exit code: 0 nothing broke, 1 something broke, 2 could not run.`;
 const argv = process.argv.slice(2), cut = argv.indexOf('--'), own = cut < 0 ? argv : argv.slice(0, cut), command = cut < 0 ? [] : argv.slice(cut + 1);
 const o = { cwd: process.cwd(), command, probes: [], env: {}, allowNet: [], tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
 const fail = (m) => { console.error(`day365: ${m}`); process.exit(2); };
-let json = false;
+let json = false, baseline;
+async function comparison(before, after) {
+  const result = compare(before, after);
+  await new Promise(resolve => process.stdout.write(JSON.stringify(result, null, 2) + '\n', resolve));
+  process.exit(!result.comparable ? 2 : result.ok ? 0 : 1);
+}
+if (own[0] === 'diff') {
+  if (own.length !== 3 || command.length) fail('Use day365 diff before.json after.json');
+  try { await comparison(loadReport(own[1]), loadReport(own[2])); } catch (e) { fail(e.message); }
+}
 process.on('SIGINT', () => process.exit(130)); process.on('SIGTERM', () => process.exit(143)); process.on('SIGHUP', () => process.exit(129)); // and the app goes along
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 if (own[0] === 'init') {
@@ -147,16 +159,23 @@ for (let i = 0; i < own.length; i++) {
   else if (a === '--allow-net') o.allowNet.push(v());
   else if (a === '--no-control') o.control = false;
   else if (a === '--in-place') o.inPlace = true;
+  else if (a === '--baseline') {
+    if (opening) fail('Use --baseline with a year or matrix');
+    try { baseline = loadReport(v()); } catch (e) { fail(e.message); }
+    json = true;
+  }
   else if (a === '--json') json = true;
   else if (a === '--verbose') { o.verbose = true; o.log = (l) => console.error(l); }
   else fail(`unknown option ${a}. Try --help`);
 }
 if (testing) {
   const { plan, matrix } = await import('../src/matrix.mjs');
+  if (preview && baseline !== undefined) fail('--baseline needs a run, not --plan');
   if (!preview && !command.length) fail('matrix needs --plan or an app command after --');
   if (o.probes.length) spec.probes = o.probes;
   try {
     const out = preview ? plan(spec) : await matrix(o, spec);
+    if (baseline !== undefined) await comparison(baseline, out);
     await new Promise(resolve => process.stdout.write(JSON.stringify(out, null, 2) + '\n', resolve));
     process.exit(out.ok === false ? 1 : 0);
   } catch (e) { fail(e.message); }
@@ -171,9 +190,10 @@ if (tty) o.progress = (d, n, date) => process.stderr.write(`\r  day ${String(d).
 try {
   const result = await run(o), { year, findings } = result, out = report(result, { ...o, scenario: o.scenario && path.relative(o.cwd, o.scenario) });
   if (tty) process.stderr.write('\r' + ' '.repeat(40) + '\r');
+  if (baseline !== undefined) await comparison(baseline, out);
   const broke = !out.ok;
   const blocked = out.blockedHosts;
-  if (json) say(out);
+  if (json) await new Promise(resolve => process.stdout.write(JSON.stringify(out, null, 2) + '\n', resolve));
   else {
     const c = (n, s) => (process.stdout.isTTY ? `\x1b[${n}m${s}\x1b[0m` : s), mark = { break: c(31, 'BREAKS'), warn: c(33, 'WARN  '), info: c(36, 'ASK   ') };
     console.log(`\n  ${year.exited ? year.exited.day : year.days} days in ${(year.realMs / 1000).toFixed(1)} seconds${year.requests ? `, ${year.requests} requests` : ''}, time zone ${year.tz}\n`);

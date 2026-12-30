@@ -95,5 +95,5 @@ export async function matrix(options, spec, progress) {
     results.push(result);
   }
   const failed = results.filter(r => !r.ok).length;
-  return { ok: !failed, year, total: results.length, failed, skipped, results };
+  return { ok: !failed, checks: { paths, fields }, year, total: results.length, failed, skipped, results };
 }

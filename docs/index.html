@@ -162,6 +162,10 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
       <li><h3>Travel</h3>Jump to 28 March, a month end or 29 February. Every job in between really runs.</li>
       <li><h3>Run the year</h3>Each finding has the line of code, a hint and a command that checks the fix.</li>
     </ol>
+    <h3>Did the fix move a failure from day 90 to day 30?</h3>
+    <p>Compare saved reports without restarting the app. Day365 flags earlier failures and tells you when a shorter run leaves a fix unverified.</p>
+    <pre><code>npx day365 diff before.json after.json</code></pre>
+    <p><a style="color:inherit" href="https://github.com/laaielichter/day365#did-the-fix-introduce-a-regression">Set up regression checks for your agent</a></p>
     <h3>Check a session for 24 hours in one call</h3>
     <p>Use <code>run_steps</code> to log in and check an account. Then <code>watch_field</code> can make 25 hourly observations and return just the last good and first failing sample. The app stays open for inspection.</p>
     <pre><code>npx day365 watch /account /plan/active 24h 1h</code></pre>

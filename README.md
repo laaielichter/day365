@@ -37,6 +37,24 @@ A small shop with four planted bugs. A normal test passes. A year does not:
   day  91  2027-04-02  BREAKS  GET /invite answers 500 instead of 200 (and never recovers)
 ```
 
+## Did the fix introduce a regression?
+
+Keep a reference from the original app, then run the same checks after editing it. Pin the start and zone. Keep the reports private if the app prints secrets.
+
+```sh
+npx day365 --start 2028-01-01 --tz UTC --json -- node server.js > before.json
+# After the change
+npx day365 --start 2028-01-01 --tz UTC --baseline before.json -- node server.js
+```
+
+Already have two reports? Use `npx day365 diff before.json after.json` or MCP `compare_reports` with `before` and `after` file paths. Both work offline without starting the app. For a fresh run, `run_year` and `run_matrix` accept a `baseline` path relative to the app folder. The CLI also accepts `matrix --baseline`. Save full JSON reports from 0.7 or later as references.
+
+- **Exit 0** means no new, earlier or more severe findings. Check `currentOk` separately. Existing failures may remain.
+- **Exit 1** means a regression, including new warnings or informational findings. Inspect `added`, `earlier` and `escalated`. A failure moving from day 90 to day 30 appears under `earlier` with `wasDay: 90`.
+- **Exit 2** means an error or incomparable coverage. Missing findings go to `unverified` instead of `gone` if the new run ended sooner, settings differ or coverage metadata is missing.
+
+Year comparisons match kind, title and selected source locations. Matrix comparisons match the zone, boundary, check and failing sample. Changing a message or moving a source line can look like a new finding. Keep the same test data, environment and scenario contents. Day365 cannot verify those from a report. [Compare approaches for coding agents](https://github.com/laaielichter/day365/blob/main/docs/agent-testing.md).
+
 ## Run 49 operations in one agent call
 
 With an app already open, use `run_steps` to chain up to 64 requests and jumps. Cookies follow simulated time. For example, check a test session after six hours.

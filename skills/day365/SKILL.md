@@ -7,7 +7,7 @@ description: Time travel for a Node or Python app. Jump to any date or run a sim
 
 Tests prove that an app works now. Day365 gives the app its own clock, so you can go to the day it breaks.
 
-Use the MCP tools (`scan`, `plan_matrix`, `run_matrix`, `open_app`, `run_steps`, `watch_field`, `travel`, `request`, `logs`, `close_app`, `run_year`, `wait`) if you have them. Otherwise use the shell commands below: they do the same and answer in JSON.
+Use the MCP tools (`scan`, `compare_reports`, `plan_matrix`, `run_matrix`, `open_app`, `run_steps`, `watch_field`, `travel`, `request`, `logs`, `close_app`, `run_year`, `wait`) if you have them. Otherwise use the shell commands below: they do the same and answer in JSON.
 
 ## Steps
 
@@ -31,6 +31,10 @@ Use the MCP tools (`scan`, `plan_matrix`, `run_matrix`, `open_app`, `run_steps`,
 
    Then `npx day365 --tz Europe/Amsterdam --json -- node server.js`. Every finding has `where`, `hint` and `recheck`: fix it, then run `recheck`. End with one full run without findings of level `break`.
 5. **Report** the day, the cause and the fix in plain words. Also report `databaseClockFiles` and `blockedHosts`: those parts were not simulated.
+
+## Verify a fix against a baseline
+
+Pin the start, zone, probes and scenario. Save a full JSON report from the original app before changing code. Use `baseline` on `run_year` or `run_matrix` to get only changes, or `compare_reports` with `before` and `after` file paths. From a shell use `npx day365 diff before.json after.json`. Check `comparable` first. Report new, earlier and escalated findings. A passing comparison can still have `currentOk: false`. Never declare unverified findings fixed or blindly overwrite the reference.
 
 ## Keep tool output small
 

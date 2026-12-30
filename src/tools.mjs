@@ -1,6 +1,7 @@
 // What an agent can do with Day365. The MCP server and the commands open, travel, get, logs and close all use this.
 import { edges, plan, matrix } from './matrix.mjs';
 import { steps, watch, runSteps, watchField } from './steps.mjs';
+import { compare, loadReport } from './compare.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, run } from './runner.mjs';
@@ -44,11 +45,15 @@ const CALENDAR = {
   cases: { type: 'array', items: { type: 'string', enum: edges }, minItems: 1, maxItems: edges.length, description: 'Default all. month-end is January into February.' },
 };
 const { start, tz, ...MATRIX_START } = START;
+const BASELINE = str('Optional path to a reference JSON report relative to cwd. Return only the comparison. Pin start or year for reproducible coverage.');
 export const TOOLS = [
+  { name: 'compare_reports', title: 'Find regressions between two Day365 reports', readOnly: true, required: ['before','after'],
+    properties: { before: str('Path to the reference JSON report.'), after: str('Path to the current JSON report.') },
+    description: 'Compare two run_year or two run_matrix report files offline. Highlights added, earlier and escalated findings. ok means comparable without regressions. Check currentOk for existing failures.' },
   { name: 'plan_matrix', title: 'Preview calendar boundaries', readOnly: true, properties: CALENDAR,
     description: 'List local start, boundary and end times and skipped cases for run_matrix. Runs no app.' },
   { name: 'run_matrix', title: 'Test calendar boundaries across time zones', required: ['command'],
-    properties: { ...MATRIX_START, ...CALENDAR, probes: strings('GET paths expected to return 2xx. Default /.'),
+    properties: { ...MATRIX_START, ...CALENDAR, baseline: BASELINE, probes: strings('GET paths expected to return 2xx. Default /.'),
       stable: strings('JSON pointers that must exist and stay equal on every path, e.g. /plan/active.'), wait_seconds: WAIT },
     description: 'Start a fresh app per case and zone. Check endpoints one hour before, at and an hour after each boundary. No cookies or scenario. Merge retry into original arguments to repeat one failure.' },
   { name: 'scan', title: 'Find time bugs in source code', readOnly: true, properties: { dir: str('Folder to read. Default: the current one.'), limit: num('At most this many places. Default 60.', { minimum: 1, maximum: 500 }) },
@@ -65,7 +70,7 @@ export const TOOLS = [
     description: 'Sends an HTTP request at the simulated moment. Keeps cookies between requests, and drops them when they expire on simulated time.' },
   { name: 'logs', title: 'Read the log of the app', readOnly: true, properties: { app: APP, find: str('Only lines with this text.'), last: num('How many lines. Default 40.', { minimum: 1, maximum: 1000 }) }, description: 'Shows what the app printed, with the simulated date.' },
   { name: 'close_app', title: 'Stop the app', properties: { app: APP }, description: 'Stops the app and removes its copy and its databases.' },
-  { name: 'run_year', title: 'Run a whole year and report what breaks', required: ['command'], properties: { ...START, days: num('How far. Default 365.', { minimum: 1, maximum: 3700 }), probes: strings('Pages to visit every simulated day. Default: /'), scenario: str('File with daily actions and promises. Default: day365.scenario.mjs in the folder, if it exists.'), wait_seconds: WAIT },
+  { name: 'run_year', title: 'Run a whole year and report what breaks', required: ['command'], properties: { ...START, baseline: BASELINE, days: num('How far. Default 365.', { minimum: 1, maximum: 3700 }), probes: strings('Pages to visit every simulated day. Default: /'), scenario: str('File with daily actions and promises. Default: day365.scenario.mjs in the folder, if it exists.'), wait_seconds: WAIT },
     description: 'The full check. Runs the app through a year and reports crashes, failing pages, broken promises, missed or doubled jobs, new errors and growing memory. Every finding has the day, the place in the code, a hint and a command that checks it again fast.' },
   { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_steps, watch_field, run_matrix or run_year when that took longer than wait_seconds.' },
 ].map(({ name, title, description, properties, required, readOnly }) => ({
@@ -190,10 +195,15 @@ export class Toolbox {
     for (const k of Object.keys(a)) if (!Object.hasOwn(properties, k)) throw new Error(`${name} has no ${k}. It has: ${Object.keys(properties).join(', ')}`);
     for (const k of required) if (a[k] === undefined) throw new Error(`${name} needs ${k}`);
     switch (name) {
+      case 'compare_reports': return compare(loadReport(a.before), loadReport(a.after));
       case 'plan_matrix': return plan(a);
       case 'run_matrix': {
         const o = options(a);
-        return this.within('matrix', a.wait_seconds, tell, state => matrix(o, a, state));
+        const before = a.baseline === undefined ? undefined : loadReport(path.resolve(o.cwd, a.baseline));
+        return this.within('matrix', a.wait_seconds, tell, async state => {
+          const result = await matrix(o, a, state);
+          return before === undefined ? result : compare(before, result);
+        });
       }
       case 'scan': return scan(a.dir ?? '.', { limit: a.limit });
       case 'open_app': {
@@ -228,9 +238,11 @@ export class Toolbox {
         const o = options(a), file = path.resolve(o.cwd, a.scenario ?? 'day365.scenario.mjs');
         if (fs.existsSync(file)) o.scenario = file; else if (a.scenario) throw new Error(`${file} does not exist`);
         Object.assign(o, { days: a.days, probes: a.probes ?? (o.scenario ? [] : ['/']) });
+        const before = a.baseline === undefined ? undefined : loadReport(path.resolve(o.cwd, a.baseline));
         return this.within('year', a.wait_seconds, tell, async (state) => {
           const progress = (d, n, date) => state(`day ${d} of ${n}, ${date.toISOString().slice(0, 10)}`);
-          return report(await run({ ...o, note: state, progress }), o);
+          const result = report(await run({ ...o, note: state, progress }), { ...o, scenario: o.scenario && path.relative(o.cwd, o.scenario) });
+          return before === undefined ? result : compare(before, result);
         });
       }
       case 'wait': return this.wait(a.id, a.wait_seconds, tell);

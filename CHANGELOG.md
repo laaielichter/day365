@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- Compare saved simulation reports offline with `compare_reports` or `day365 diff`. Flag new, earlier or more severe findings while counting known ones separately.
+- Pass `baseline` to `run_year` or `run_matrix`, or use `--baseline` from the CLI, to receive only the comparison.
+- Keep missing findings unverified when coverage differs. Generate both references with 0.7 or later.
+
 ## 0.6.0
 
 - Run up to 64 requests, checks and time jumps on an open app in one call with `run_steps` or `day365 steps`. Cookies carry over. Failed checks stop the sequence.
