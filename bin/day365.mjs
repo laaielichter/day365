@@ -25,6 +25,8 @@ Travel with one app that stays open. Every command answers in JSON:
          --watch <path>  visit it after every step   --step 1h  smaller steps
          --keep-going    do not stop at the first problem
   day365 request [METHOD] <path> [body]
+  day365 steps < steps.json          ordered requests and jumps, stop on failure
+  day365 watch /account /plan/active 7d [1h]
   day365 logs [text]
   day365 close
 
@@ -64,15 +66,31 @@ if (own[0] === 'init') {
   process.exit(0);
 }
 const say = (v) => console.log(JSON.stringify(v, null, 2));
-const live = async (tool, args) => { try { say(await (await import('../src/live.mjs')).command(tool, args)); process.exit(0); } catch (e) { fail(e.message); } };
+const live = async (tool, args) => {
+  try {
+    const out = await (await import('../src/live.mjs')).command(tool, args);
+    await new Promise(resolve => process.stdout.write(JSON.stringify(out, null, 2) + '\n', resolve));
+    process.exit(out.ok === false ? 1 : 0);
+  } catch (e) { fail(e.message); }
+};
 const spec = {}, testing = own[0] === 'matrix';
 let preview = false;
+if (testing && own[1] && !own[1].startsWith('-')) fail('matrix expects options');
 if (testing) own.shift();
 const opening = !testing && own[0] === 'open';
 if (opening) own.shift();
 else if (own[0] === 'mcp') { (await import('../src/mcp.mjs')).serve(); await new Promise(() => {}); }
 else if (own[0] === 'keep') { process.removeAllListeners('SIGTERM'); process.removeAllListeners('SIGINT'); process.removeAllListeners('SIGHUP'); (await import('../src/live.mjs')).keep(); await new Promise(() => {}); }
-else if (own[0] === 'close') await live('close_app', {});
+else if (own[0] === 'steps') {
+  if (own.length !== 1) fail('Pipe a JSON array to day365 steps');
+  let steps;
+  try { steps = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { fail('Expected a JSON array on stdin'); }
+  await live('run_steps', { steps });
+} else if (own[0] === 'watch') {
+  if (own.length < 4 || own.length > 5) fail('Use day365 watch /account /plan/active 7d 1h');
+  const [, path, field, by, step] = own;
+  await live('watch_field', { path, field, by, step });
+} else if (own[0] === 'close') await live('close_app', {});
 else if (own[0] === 'logs') await live('logs', own[1] ? { find: own.slice(1).join(' ') } : {});
 else if (own[0] === 'request') {
   const a = own.slice(1), method = /^[a-z]+$/i.test(a[0] ?? '') ? a.shift() : undefined, [where, text] = a;

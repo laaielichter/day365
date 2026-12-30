@@ -147,3 +147,37 @@ test('matrix finds a changed field behind HTTP 200 and can retry just that case'
   assert.ok((await c.call('run_matrix', { ...args, stable: ['bad'] })).isError);
   await c.end();
 });
+
+test('agent batches share cookies, stop early and bracket the first JSON change', { timeout: 60000 }, async t => {
+  const cwd = folder({ 'app.cjs': `let writes = 0;
+    require('node:http').createServer((q, r) => {
+      if (q.url === '/login') { writes++; r.setHeader('Set-Cookie','session=secret; Max-Age=9000'); }
+      r.end(JSON.stringify({ writes, account: { active: !!q.headers.cookie }, note: 'private' }));
+    }).listen(process.env.PORT);` });
+  const c = client(t);
+  const start = { cwd, command: [process.execPath, 'app.cjs'], start: '2028-01-01', tz: 'UTC' };
+  await c.call('open_app', start);
+  const login = { method: 'POST', path: '/login' };
+  assert.ok((await c.call('run_steps', {steps: [login, { path: '/', field: 'bad' }]})).isError);
+  const steps = [{ path: '/', field: '/writes', equals: 0 }, login, { by: '1h' }, { path: '/', field: '/account/active', equals: true }];
+  const batch = (await c.call('run_steps', { steps })).structuredContent;
+  assert.equal(batch.ok, true);
+  assert.equal(batch.results.length, 4);
+  assert.doesNotMatch(JSON.stringify(batch), /secret|private/);
+  const args = { path: '/', field: '/account/active', by: '1d', step: '1h' };
+  const id = (await c.call('watch_field', { ...args, wait_seconds: 0 })).structuredContent.id;
+  const r = (await c.call('wait', { id })).structuredContent;
+  assert.equal(r.samples, 3);
+  assert.match(r.lastGood.now, /T02:00/);
+  assert.match(r.firstBad.now, /T03:00/);
+  assert.equal(r.firstBad.error, 'Changed JSON value');
+  assert.ok((await c.call('watch_field', { ...args, step: '1mo' })).isError);
+  assert.ok((await c.call('watch_field', { ...args, by: '1y' })).isError);
+  const failed = (await c.call('run_steps', { steps: [steps[3], login] })).structuredContent;
+  assert.equal(failed.failedStep, 1);
+  assert.equal((await c.call('request', { path: '/' })).structuredContent.json.writes, 1);
+  const clean = (await c.call('watch_field', { ...args, by: '90m' })).structuredContent;
+  assert.equal(clean.ok, true);
+  assert.equal(clean.samples, 3);
+  await c.end();
+});

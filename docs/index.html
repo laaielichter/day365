@@ -162,6 +162,10 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
       <li><h3>Travel</h3>Jump to 28 March, a month end or 29 February. Every job in between really runs.</li>
       <li><h3>Run the year</h3>Each finding has the line of code, a hint and a command that checks the fix.</li>
     </ol>
+    <h3>Check a session for 24 hours in one call</h3>
+    <p>Use <code>run_steps</code> to log in and check an account. Then <code>watch_field</code> can make 25 hourly observations and return just the last good and first failing sample. The app stays open for inspection.</p>
+    <pre><code>npx day365 watch /account /plan/active 24h 1h</code></pre>
+    <p><a style="color:inherit" href="https://github.com/laaielichter/day365#run-49-operations-in-one-agent-call">See the steps and measured output sizes</a></p>
     <div class="split tools">
 <pre><code># Claude Code: tools and skill
 /plugin marketplace add laaielichter/day365

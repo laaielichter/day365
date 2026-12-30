@@ -1,3 +1,4 @@
+import { read, validPointer } from './pointer.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { moment, offset, show } from './clock.mjs';
 import { launch } from './runner.mjs';
@@ -47,15 +48,6 @@ export function plan({ year = new Date().getUTCFullYear(), zones = ['UTC', 'Euro
   return { year, runs, skipped };
 }
 
-function read(value, pointer) {
-  for (const part of pointer.slice(1).split('/')) {
-    const key = part.replaceAll('~1', '/').replaceAll('~0', '~');
-    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) return undefined;
-    value = value[key];
-  }
-  return value;
-}
-
 async function check(options, row, paths, fields) {
   const start = Date.parse(row.start), samples = [], failures = [], baseline = new Map();
   const app = await launch({ ...options, tz: row.tz, start, days: 1 });
@@ -94,7 +86,7 @@ export async function matrix(options, spec, progress) {
   const paths = list(spec.probes ?? ['/'], 'probes', 8);
   const fields = spec.stable === undefined ? [] : list(spec.stable, 'stable', 12);
   if (paths.some(p => !/^\/(?!\/)/.test(p) || /[\s#]/.test(p))) throw new Error('Use local probe paths such as /account');
-  if (fields.some(p => !p.startsWith('/') || /~(?![01])/.test(p))) throw new Error('Use JSON pointers such as /account/active');
+  if (fields.some(p => !validPointer(p))) throw new Error('Use JSON pointers such as /account/active');
   const results = [];
   for (const row of runs) {
     progress?.(`${results.length + 1}/${runs.length} ${row.tz} ${row.edge}`);

@@ -7,7 +7,7 @@ description: Time travel for a Node or Python app. Jump to any date or run a sim
 
 Tests prove that an app works now. Day365 gives the app its own clock, so you can go to the day it breaks.
 
-Use the MCP tools (`scan`, `plan_matrix`, `run_matrix`, `open_app`, `travel`, `request`, `logs`, `close_app`, `run_year`, `wait`) if you have them. Otherwise use the shell commands below: they do the same and answer in JSON.
+Use the MCP tools (`scan`, `plan_matrix`, `run_matrix`, `open_app`, `run_steps`, `watch_field`, `travel`, `request`, `logs`, `close_app`, `run_year`, `wait`) if you have them. Otherwise use the shell commands below: they do the same and answer in JSON.
 
 ## Steps
 
@@ -31,6 +31,12 @@ Use the MCP tools (`scan`, `plan_matrix`, `run_matrix`, `open_app`, `travel`, `r
 
    Then `npx day365 --tz Europe/Amsterdam --json -- node server.js`. Every finding has `where`, `hint` and `recheck`: fix it, then run `recheck`. End with one full run without findings of level `break`.
 5. **Report** the day, the cause and the fix in plain words. Also report `databaseClockFiles` and `blockedHosts`: those parts were not simulated.
+
+## Keep tool output small
+
+On an open app, batch up to 64 authorized actions with `run_steps`, for example `{"steps":[{"path":"/account"},{"by":"6h"},{"path":"/account","field":"/plan/active","equals":true}]}`. Pipe the inner array to `npx day365 steps` from a shell. Check `failedStep` before continuing. Never blindly replay writes. Earlier steps still count.
+
+For a changing field, use `watch_field` with `{"path":"/account","field":"/plan/active","by":"24h","step":"1h"}` or `npx day365 watch /account /plan/active 24h 1h`. Report the interval between `lastGood` and `firstBad`. Changes between observations can go unseen. Both tools share cookies and return compact results. Use `request` or `logs` only for details.
 
 ## Quick calendar checks
 

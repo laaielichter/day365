@@ -37,6 +37,33 @@ A small shop with four planted bugs. A normal test passes. A year does not:
   day  91  2027-04-02  BREAKS  GET /invite answers 500 instead of 200 (and never recovers)
 ```
 
+## Run 49 operations in one agent call
+
+With an app already open, use `run_steps` to chain up to 64 requests and jumps. Cookies follow simulated time. For example, check a test session after six hours.
+
+```json
+{
+  "steps": [
+    {"method":"POST","path":"/login","body":{"user":"demo"}},
+    {"by":"6h"},
+    {"path":"/account","status":200,"field":"/plan/active","equals":true}
+  ]
+}
+```
+
+Save the inner array as `steps.json` for the CLI. A request expects any 2xx unless you give a status. A field without `equals` must exist. Use `{"to":"month-end"}` for a named jump. A failed check stops the sequence and reports a one-based `failedStep`. Earlier writes remain in effect. Use test accounts, inspect state before retrying and keep credentials out of saved files.
+
+```sh
+npx day365 open --tz Europe/Amsterdam -- node server.js
+npx day365 steps < steps.json
+npx day365 watch /account /plan/active 24h 1h
+npx day365 close
+```
+
+**When does it change?** Call `watch_field` with `{"path":"/account","field":"/plan/active","by":"24h","step":"1h"}`. It reads the field immediately and every simulated hour, including the end. A different value, missing field or non-2xx response stops the clock. Inspect `lastGood` and `firstBad`, then use `request` or `logs` for detail. Changes between samples can go unseen. Use a fixed interval of at least one minute, up to 2,000 intervals. CLI checks exit 1 on a failed assertion.
+
+In a local Node example with a stable flag and a 1,024-character filler field, 25 GETs and 24 jumps took 49 separate tool calls and 32,245 bytes of JSON results. The same schedule took one `run_steps` call (2,112 bytes) or one `watch_field` call (84 bytes). These counts exclude opening, closing and MCP framing. All three send 25 GETs. Slow calls may also need `wait`.
+
 ## Test a calendar boundary in three requests
 
 Does a paid account lose access at midnight even though the API still says HTTP 200? Preview the dates without starting your app, then check a field that should stay the same.

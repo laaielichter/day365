@@ -1,5 +1,6 @@
 // What an agent can do with Day365. The MCP server and the commands open, travel, get, logs and close all use this.
 import { edges, plan, matrix } from './matrix.mjs';
+import { steps, watch, runSteps, watchField } from './steps.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, run } from './runner.mjs';
@@ -54,6 +55,10 @@ export const TOOLS = [
     description: 'Start here. Reads JavaScript, TypeScript, Python and SQL and lists every place that depends on time: bugs that are certain, risks to prove, and promises to test. Also guesses how to start the app. Takes seconds and runs nothing.' },
   { name: 'open_app', title: 'Start an app on simulated time', required: ['command'], properties: { ...START, wait_seconds: WAIT },
     description: 'Starts a Node or Python app in a copy of its folder, with a clock that you control. Then use travel and request to see how it behaves on another date. Use this to reproduce or prove one time bug.' },
+  { name: 'run_steps', title: 'Run a compact sequence on an open app', required: ['steps'], properties: { app: APP, steps, wait_seconds: WAIT },
+    description: 'Batch up to 64 ordered request and travel steps with shared cookies. Stops at the first failed check. Returns timestamps and statuses without bodies or logs. Earlier actions are not rolled back. Only send authorized requests.' },
+  { name: 'watch_field', title: 'Find the first observed JSON change', required: ['path', 'field', 'by'], properties: { app: APP, ...watch, wait_seconds: WAIT },
+    description: 'On an open app, GET a path now and at each interval. Stop on the first changed or missing JSON field or non-2xx response. Returns the last good and first bad sample without field values.' },
   { name: 'travel', title: 'Move the clock of the app', properties: { app: APP, by: str('How far: 90m, 6h, 31d, 2w, 1mo or 1y.'), to: str(`Or where to: a date, a local date with a time, or ${Object.keys(MOMENTS).join(', ')}. A named moment stops one hour before it, so go on with by: 2h to pass it.`), watch: strings('Paths to GET after every step, such as ["/invoices"]. Travel stops when one answers with another status than before.'), step: str('Size of a step. Default 1d. Take 1h to find the hour of a problem.'), stop_at_problem: { type: 'boolean', description: 'Stop on the first day with a crash, a new error in the log or a changed status. Default true.' }, wait_seconds: WAIT },
     description: 'Moves the clock forward. Every timer, cron job and timeout in between really runs. Stops at the first problem and tells what happened on the way. The clock never goes back: open the app again for that.' },
   { name: 'request', title: 'Send a request to the app', required: ['path'], properties: { app: APP, path: str('Path with query, such as /login?next=/'), method: str('Default: GET, or POST when there is a body.'), body: { description: 'Text, or an object to send as JSON.' }, headers: { type: 'object', additionalProperties: { type: 'string' } } },
@@ -62,7 +67,7 @@ export const TOOLS = [
   { name: 'close_app', title: 'Stop the app', properties: { app: APP }, description: 'Stops the app and removes its copy and its databases.' },
   { name: 'run_year', title: 'Run a whole year and report what breaks', required: ['command'], properties: { ...START, days: num('How far. Default 365.', { minimum: 1, maximum: 3700 }), probes: strings('Pages to visit every simulated day. Default: /'), scenario: str('File with daily actions and promises. Default: day365.scenario.mjs in the folder, if it exists.'), wait_seconds: WAIT },
     description: 'The full check. Runs the app through a year and reports crashes, failing pages, broken promises, missed or doubled jobs, new errors and growing memory. Every finding has the day, the place in the code, a hint and a command that checks it again fast.' },
-  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_matrix or run_year when that took longer than wait_seconds.' },
+  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_steps, watch_field, run_matrix or run_year when that took longer than wait_seconds.' },
 ].map(({ name, title, description, properties, required, readOnly }) => ({
   name, title, description, inputSchema: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false },
   annotations: { title, readOnlyHint: !!readOnly, destructiveHint: false, idempotentHint: !!readOnly, openWorldHint: false },
@@ -200,8 +205,23 @@ export class Toolbox {
           return { app: s.id, ...s.clock(), tz: app.rec.tz, url: `http://127.0.0.1:${app.port}`, copy: app.work, ...(app.databases.length ? { databases: app.databases.map((d) => d.url) } : app.rec.nativeClocks.length ? { databaseClockFiles: app.rec.nativeClocks } : {}), log: s.fresh(), next: 'Create what you want to follow with request, then travel.' };
         });
       }
-      case 'travel': { const s = this.app(a.app); if (s.busy) throw new Error('The app is still travelling. Call wait.'); s.busy = true; return this.within('travel', a.wait_seconds, tell, async (state) => { try { return await s.travel(a, (part, now) => state(`${Math.round(part * 100)}%, ${now}`)); } finally { s.busy = false; } }); }
-      case 'request': return this.app(a.app).request(a);
+      case 'run_steps':
+      case 'watch_field':
+      case 'travel':
+      case 'request': {
+        const s = this.app(a.app);
+        if (s.busy) throw new Error('The app is busy. Wait for the previous call.');
+        s.busy = true;
+        const work = async state => {
+          try {
+            if (name === 'request') return await s.request(a);
+            if (name === 'run_steps') return await runSteps(s, a, state);
+            if (name === 'watch_field') return await watchField(s, a, state);
+            return await s.travel(a, (part, now) => state(`${Math.round(part * 100)}%, ${now}`));
+          } finally { s.busy = false; }
+        };
+        return name === 'request' ? work() : this.within(name, a.wait_seconds, tell, work);
+      }
       case 'logs': return this.app(a.app).logs(a);
       case 'close_app': { const s = this.app(a.app); this.apps.delete(s.id); await s.app.stop(); return { closed: s.id }; }
       case 'run_year': {

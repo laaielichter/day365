@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Run up to 64 requests, checks and time jumps on an open app in one call with `run_steps` or `day365 steps`. Cookies carry over. Failed checks stop the sequence.
+- Find the first observed change to a JSON field with `watch_field` or `day365 watch`. Get the last good and first failing moments without spending context on response bodies.
+- Requests and jumps on the same app now reject overlapping calls while a sequence runs.
+
 ## 0.5.0
 
 - Preview calendar boundaries across time zones with `day365 matrix --plan` or `plan_matrix`.
