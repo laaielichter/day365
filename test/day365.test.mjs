@@ -75,3 +75,11 @@ test('a clear message when the app never answers', () => {
   const p = spawnSync(process.execPath, [path.join(root, 'bin/day365.mjs'), '--', process.execPath, '-e', 'process.exit(3)'], { encoding: 'utf8', cwd: apps });
   assert.equal(p.status, 2); assert.match(p.stderr, /did not answer on port/);
 });
+
+test('invalid --port values fail with exit code 2 and a clear message', () => {
+  for (const bad of ['abc', '0', '-1', '65536', '3000.5', '']) {
+    const p = spawnSync(process.execPath, [path.join(root, 'bin/day365.mjs'), '--port', bad, '--', process.execPath, '-e', 'process.exit(0)'], { encoding: 'utf8', cwd: apps });
+    assert.equal(p.status, 2, `expected exit 2 for --port ${JSON.stringify(bad)}, got ${p.status}`);
+    assert.match(p.stderr, /--port must be a whole number from 1 to 65535/);
+  }
+});

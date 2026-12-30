@@ -173,7 +173,7 @@ for (let i = 0; i < own.length; i++) {
   else if (a === '--days') o.days = +v() || fail('--days must be a number');
   else if (a === '--start') { o.start = Date.parse(v()); if (Number.isNaN(o.start)) fail('--start is not a date'); }
   else if (a === '--tz') { o.tz = v(); try { new Intl.DateTimeFormat('en', { timeZone: o.tz }); } catch { fail(`unknown time zone ${o.tz}`); } }
-  else if (a === '--port') o.port = +v();
+  else if (a === '--port') { const raw = v(), n = /^\d+$/.test(raw) ? Number(raw) : NaN; if (!Number.isInteger(n) || n < 1 || n > 65535) fail(`--port must be a whole number from 1 to 65535, got ${raw}`); o.port = n; }
   else if (a === '--ready') o.ready = v();
   else if (a === '--env') { const [k, ...r] = v().split('='); o.env[k] = r.join('='); }
   else if (/^--(postgres|mysql)(=.+)?$/.test(a)) { const [, k, image] = /^--(\w+)(?:=(.+))?$/.exec(a); o[k] = image || true; }
