@@ -43,7 +43,7 @@ Options:
   --days <n>          how far to go (default 365)
   --start <date>      first simulated day (default now)
   --tz <zone>         time zone, e.g. Europe/Amsterdam (default: yours)
-  --port <n>          port the app listens on, if it ignores $PORT
+  --port <n>          port the app listens on (1–65535), if it ignores $PORT
   --ready <path>      path that shows the app is up (default /)
   --postgres[=image]  give the app an empty PostgreSQL on simulated time, in
                       $DATABASE_URL. Needs Docker. Default image: postgres:17
