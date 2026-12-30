@@ -1,4 +1,5 @@
 // What an agent can do with Day365. The MCP server and the commands open, travel, get, logs and close all use this.
+import { journey, planJourney, runJourney } from './journey.mjs';
 import { edges, plan, matrix } from './matrix.mjs';
 import { steps, watch, runSteps, watchField } from './steps.mjs';
 import { compare, loadReport } from './compare.mjs';
@@ -47,6 +48,11 @@ const CALENDAR = {
 const { start, tz, ...MATRIX_START } = START;
 const BASELINE = str('Optional path to a reference JSON report relative to cwd. Return only the comparison. Pin start or year for reproducible coverage.');
 export const TOOLS = [
+  { name: 'plan_journey', title: 'Preview an API journey across time zones', readOnly: true, required: ['journey'], properties: { journey },
+    description: 'Validate the full sequence and preview local times, methods and paths without running the app. Review writes before running.' },
+  { name: 'run_journey', title: 'Test an API journey across time zones', required: ['command','journey'],
+    properties: { ...MATRIX_START, journey, wait_seconds: WAIT },
+    description: 'Run up to 64 request and time steps in each zone. Each zone gets a fresh app and cookie jar. Use expect for multiple JSON checks and stable for unchanged fields on repeated GETs. Stops at the first failure per zone. Use disposable data and authorized writes only.' },
   { name: 'compare_reports', title: 'Find regressions between two Day365 reports', readOnly: true, required: ['before','after'],
     properties: { before: str('Path to the reference JSON report.'), after: str('Path to the current JSON report.') },
     description: 'Compare two run_year or two run_matrix report files offline. Highlights added, earlier and escalated findings. ok means comparable without regressions. Check currentOk for existing failures.' },
@@ -72,7 +78,7 @@ export const TOOLS = [
   { name: 'close_app', title: 'Stop the app', properties: { app: APP }, description: 'Stops the app and removes its copy and its databases.' },
   { name: 'run_year', title: 'Run a whole year and report what breaks', required: ['command'], properties: { ...START, baseline: BASELINE, days: num('How far. Default 365.', { minimum: 1, maximum: 3700 }), probes: strings('Pages to visit every simulated day. Default: /'), scenario: str('File with daily actions and promises. Default: day365.scenario.mjs in the folder, if it exists.'), wait_seconds: WAIT },
     description: 'The full check. Runs the app through a year and reports crashes, failing pages, broken promises, missed or doubled jobs, new errors and growing memory. Every finding has the day, the place in the code, a hint and a command that checks it again fast.' },
-  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_steps, watch_field, run_matrix or run_year when that took longer than wait_seconds.' },
+  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_steps, watch_field, run_journey, run_matrix or run_year when that took longer than wait_seconds.' },
 ].map(({ name, title, description, properties, required, readOnly }) => ({
   name, title, description, inputSchema: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false },
   annotations: { title, readOnlyHint: !!readOnly, destructiveHint: false, idempotentHint: !!readOnly, openWorldHint: false },
@@ -195,6 +201,12 @@ export class Toolbox {
     for (const k of Object.keys(a)) if (!Object.hasOwn(properties, k)) throw new Error(`${name} has no ${k}. It has: ${Object.keys(properties).join(', ')}`);
     for (const k of required) if (a[k] === undefined) throw new Error(`${name} needs ${k}`);
     switch (name) {
+      case 'plan_journey': return planJourney(a.journey);
+      case 'run_journey': {
+        const o = options(a);
+        return this.within('journey', a.wait_seconds, tell, state =>
+          runJourney(o, a.journey, app => new Session('journey', app), state));
+      }
       case 'compare_reports': return compare(loadReport(a.before), loadReport(a.after));
       case 'plan_matrix': return plan(a);
       case 'run_matrix': {

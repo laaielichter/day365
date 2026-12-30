@@ -37,6 +37,39 @@ A small shop with four planted bugs. A normal test passes. A year does not:
   day  91  2027-04-02  BREAKS  GET /invite answers 500 instead of 200 (and never recovers)
 ```
 
+## Replay an API journey across time zones
+
+An account should keep its ID and paid plan across midnight. A login cookie should survive an hour, even if the clocks jump forward. Check both in one call.
+
+Try `npx day365 journey --demo` for a self-contained leap day example. To use your own test app, save this as `account.json` and adapt the paths, login and fields.
+
+```json
+{
+  "start": "2028-03-26T01:30",
+  "zones": ["Europe/Amsterdam", "UTC"],
+  "steps": [
+    { "method": "POST", "path": "/login", "body": {"user": "demo"} },
+    { "path": "/account", "stable": ["/id"], "expect": {"/plan": "paid", "/active": true} },
+    { "by": "1h" },
+    { "path": "/account", "stable": ["/id"], "expect": {"/plan": "paid", "/active": true} }
+  ]
+}
+```
+
+```sh
+npx day365 journey account.json --plan
+npx day365 journey account.json -- node server.js
+```
+
+The preview starts no app. It shows the local clock moving from 01:30 to 03:30 in Amsterdam and from 01:30 to 02:30 in UTC. Review the original file for writes, headers, query strings and bodies before running. A real run also makes a readiness request when each app starts.
+
+- **MCP** calls `plan_journey` with the JSON object under `journey`. For `run_journey`, add `command` and optional app settings alongside `journey`. The app command stays outside the saved test.
+- **Checks** use JSON pointers. `expect` checks multiple exact values in one response. `stable` compares with the first marked GET on the same path. Mark the pointer at least twice. Both options also work in `run_steps`.
+- **Isolation** gives each of up to eight zones a fresh app copy and cookie jar. A run stops at the first failed step in each zone. Use disposable data because external databases can persist. Keep secrets out of saved files.
+- **Results** include the one-based `failedStep`, time, HTTP status and failing pointer when available. Put `retryZones` into `zones` to repeat just the failures after a fix. Review writes before replaying. Exit codes are 0 for success, 1 for failed checks and 2 for setup errors.
+
+[Build a journey in your browser](https://laaielichter.github.io/day365/#journey) or [read the demo file](https://github.com/laaielichter/day365/blob/main/demo/journey.json).
+
 ## Did the fix introduce a regression?
 
 Keep a reference from the original app, then run the same checks after editing it. Pin the start and zone. Keep the reports private if the app prints secrets.

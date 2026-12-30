@@ -105,6 +105,17 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
 #matrix select { font: inherit; color: var(--ink); background: white; border: 2px solid; padding: .5rem; max-width: 100%; }
 #matrix label { display: inline-grid; gap: .4rem; margin: 0 1rem 1rem 0; font-weight: 700; }
 #matrix pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 1rem; }
+#journey { background:var(--weekend); }
+#journey label { display:grid; gap:.35rem; font-weight:700; margin-bottom:1rem; }
+#journey input, #journey select { font:inherit; font-weight:500; color:inherit; width:100%; min-width:0; border:2px solid; padding:.6rem; background:var(--paper); }
+#journey button { background:var(--planner); }
+#journey button:hover { color:var(--ink); background:white; }
+#journey button:disabled { opacity:.6; cursor:default; }
+#journey-status { margin-top:.5rem; }
+.fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:0 1rem; }
+.clocks { display:grid; padding:1.5rem; background:white; gap:.35rem; }
+.clocks span { font-size:clamp(.95rem,2vw,1.5rem); font-variant-numeric:tabular-nums; }
+.clocks strong:last-of-type { margin-top:1rem; border-top:2px solid var(--rule); padding-top:1rem; }
 </style>
 </head>
 <body>
@@ -131,6 +142,34 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
       <figure class="strip"><figcaption>Version 2.5.13, first 20 days</figcaption><div id="before"></div></figure>
       <figure class="strip"><figcaption>Same app with a two-line fix</figcaption><div id="after"></div></figure>
       <p>Filled days: maintenance started. Dashed days: it should have.</p>
+    </div>
+  </div></section>
+
+  <section id="journey"><div class="wrap split">
+    <div>
+      <h2>One hour later, is it still the same account?</h2>
+      <p>Build a two-zone test for a GET endpoint. Day365 checks the same field on either side of a time jump. Pick a field that should stay the same.</p>
+      <label>Local start<select id="journey-date">
+        <option value="2028-03-26T01:30">Spring forward · 26 Mar 2028</option>
+        <option value="2028-02-28T23:30">Leap day · 28 Feb 2028</option>
+        <option value="2028-12-31T23:30">New year · 31 Dec 2028</option>
+      </select></label>
+      <div class="fields">
+        <label>GET path<input id="journey-path" value="/account" maxlength="160" spellcheck="false"></label>
+        <label>JSON pointer<input id="journey-field" value="/id" maxlength="120" spellcheck="false"></label>
+      </div>
+      <button type="button" id="journey-save">Download journey.json</button>
+      <p role="status" id="journey-status"></p>
+    </div>
+    <div>
+      <div class="clocks" aria-live="polite">
+        <strong>Amsterdam</strong><span id="journey-nl"></span>
+        <strong>UTC</strong><span id="journey-utc"></span>
+      </div>
+      <pre><code>npx day365 journey journey.json --plan
+npx day365 journey journey.json -- node server.js</code></pre>
+      <p>Use a test endpoint without credentials. The file is created in this tab. The website sends no requests to your app.</p>
+      <a href="https://github.com/laaielichter/day365#replay-an-api-journey-across-time-zones">Add a login and check more fields</a>
     </div>
   </div></section>
 
@@ -291,6 +330,34 @@ $('matrix-copy').onclick = async () => {
     $('matrix-copy').textContent = 'Copied';
   } catch { $('matrix-copy').textContent = 'Select the command to copy it'; }
 };
+function journeyFile() {
+  const path = $('journey-path').value.trim(), pointer = $('journey-field').value.trim();
+  const start = $('journey-date').value;
+  const get = { path, stable: [pointer] };
+  return { start, zones: ['Europe/Amsterdam', 'UTC'], steps: [get, { by: '1h' }, get] };
+}
+function previewJourney() {
+  const { start, steps } = journeyFile();
+  const next = new Date(Date.parse(start + 'Z') + 3600000).toISOString();
+  const clock = iso => iso.slice(5, 10).replace('-', '/') + ' · ' + iso.slice(11, 16);
+  const label = iso => clock(start) + ' → ' + clock(iso);
+  $('journey-utc').textContent = label(next);
+  $('journey-nl').textContent = label(start === '2028-03-26T01:30' ? '2028-03-26T03:30' : next);
+  const valid = /^\/(?!\/)[!-~]*$/.test(steps[0].path) && !/[?#]/.test(steps[0].path)
+    && steps[0].stable[0].startsWith('/') && !/~(?![01])/.test(steps[0].stable[0]);
+  $('journey-save').disabled = !valid;
+  $('journey-status').textContent = valid ? '' : 'Use a local path without a query and a JSON pointer starting with /.';
+}
+$('journey').oninput = previewJourney;
+$('journey-save').onclick = () => {
+  const data = new Blob([JSON.stringify(journeyFile(), null, 2) + '\n'], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(data);
+  a.download = 'journey.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+previewJourney();
 </script>
 </body>
 </html>

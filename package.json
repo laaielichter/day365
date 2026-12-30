@@ -1,6 +1,6 @@
 {
   "name": "day365",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Your app works today. Will it work on day 365? Fast-forward a Node or Python app through a year and see what breaks.",
   "mcpName": "io.github.laaielichter/day365",
   "type": "module",
@@ -27,6 +27,7 @@
   "license": "MIT",
   "keywords": [
     "api-testing",
+    "end-to-end-testing",
     "regression-testing",
     "calendar-testing",
     "time-zones",

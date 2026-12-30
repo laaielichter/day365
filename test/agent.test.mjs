@@ -227,3 +227,53 @@ test('matrix compares on the fly and rejects dropped checks', async t => {
   assert.equal(r.comparable, false);
   await c.end();
 });
+
+test('journey plans and replays authenticated checks, isolating a time-zone failure', { timeout: 60000 }, async t => {
+  const cwd = folder({ 'app.cjs': `let count = 0;
+    require('node:http').createServer((q, r) => {
+      if (q.url === '/') return r.end('ready');
+      if (q.url.startsWith('/login')) {
+        r.setHeader('Set-Cookie','session=secret; Max-Age=7200');
+        return r.end(JSON.stringify({ old: !!q.headers.cookie }));
+      }
+      const wrong = process.env.TZ === 'Europe/Amsterdam' && new Date().getDate() === 29;
+      r.end(JSON.stringify({ active: !!q.headers.cookie, count: ++count, id: wrong ? 'changed' : 'private', extra: null }));
+    }).listen(process.env.PORT);` });
+  const journey = {
+    start: '2028-02-28T23:30', zones: ['Europe/Amsterdam','UTC'],
+    steps: [
+      { path: '/login?token=redacted', method: 'POST', body: { pin: 'sensitive' }, expect: { '/old': false } },
+      { path: '/account', expect: { '/active': true, '/count': 1, '/extra': null }, stable: ['/id'] },
+      { by: '1h' },
+      { path: '/account', expect: { '/active': true, '/count': 2 }, stable: ['/id'] },
+    ],
+  };
+  const c = client(t);
+  const plan = (await c.call('plan_journey', { journey })).structuredContent;
+  assert.equal(plan.requests, 6);
+  assert.equal(plan.plans[0].schedule[2].now, '2028-02-29T00:30:00+01:00');
+  assert.doesNotMatch(JSON.stringify(plan), /redacted|sensitive/);
+  const args = { journey, cwd, command: [process.execPath, 'app.cjs'] };
+  const start = (await c.call('run_journey', { ...args, wait_seconds: 0 })).structuredContent;
+  const out = (await c.call('wait', { id: start.id })).structuredContent;
+  assert.deepEqual(out.retryZones, ['Europe/Amsterdam']);
+  assert.equal(out.results[0].failedStep, 4);
+  assert.equal(out.results[0].failure.field, '/id');
+  assert.equal(out.results[1].completed, 4);
+  assert.doesNotMatch(JSON.stringify(out), /private|secret|sensitive|redacted/);
+  fs.writeFileSync(path.join(cwd, 'flow.json'), JSON.stringify(journey));
+  const result = spawnSync(process.execPath, [bin,'journey','flow.json','--',...args.command], { cwd, encoding:'utf8' });
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).retryZones, out.retryZones);
+  await c.end();
+});
+
+test('journey rejects invalid schedules before any app starts', async () => {
+  const { planJourney } = await import('../src/journey.mjs');
+  const spec = { start: '2027-03-28T02:30', zones: ['UTC','Europe/Amsterdam'], steps: [{ path: '/' }] };
+  assert.throws(() => planJourney(spec), /does not exist/);
+  assert.throws(() => planJourney({ ...spec, start: '2027-02-29' }), /valid start/);
+  assert.throws(() => planJourney({ ...spec, steps: [{ path: '/', stable: ['/x'] }] }), /Repeat/);
+  assert.throws(() => planJourney({ ...spec, steps: [{ path: '/', expect: { broken: true } }] }), /pointers/);
+  assert.throws(() => planJourney({ ...spec, command: ['node'] }), /only/);
+});

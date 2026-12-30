@@ -1,6 +1,6 @@
 {
   "name": "day365",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Fast-forward a Node or Python app through a year and see what breaks: expiring keys, daylight saving, month-end billing, timers, leaks.",
   "author": {
     "name": "laaielichter"
@@ -16,6 +16,7 @@
   },
   "keywords": [
     "api-testing",
+    "end-to-end-testing",
     "regression-testing",
     "calendar-testing",
     "time-zones",
