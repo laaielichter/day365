@@ -37,7 +37,7 @@ Options:
   --probe <path>      page to visit every simulated day (repeatable, default /)
   --scenario <file>   daily user actions and promises to check
                       (default: day365.scenario.mjs, if it exists)
-  --days <n>          how far to go (default 365)
+  --days <n>          positive whole number of days (default 365)
   --start <date>      first simulated day (default now)
   --tz <zone>         time zone, e.g. Europe/Amsterdam (default: yours)
   --port <n>          port the app listens on, if it ignores $PORT
@@ -149,7 +149,7 @@ for (let i = 0; i < own.length; i++) {
   else if (a === '-h' || a === '--help') { console.log(help); process.exit(0); }
   else if (a === '--probe') o.probes.push(v());
   else if (a === '--scenario') o.scenario = path.resolve(v());
-  else if (a === '--days') o.days = +v() || fail('--days must be a number');
+  else if (a === '--days') { o.days = +v(); if (!Number.isSafeInteger(o.days) || o.days < 1) fail('--days must be a positive whole number'); }
   else if (a === '--start') { o.start = Date.parse(v()); if (Number.isNaN(o.start)) fail('--start is not a date'); }
   else if (a === '--tz') { o.tz = v(); try { new Intl.DateTimeFormat('en', { timeZone: o.tz }); } catch { fail(`unknown time zone ${o.tz}`); } }
   else if (a === '--port') o.port = +v();
