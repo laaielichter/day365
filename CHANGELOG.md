@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.1
+## 0.8.1
 
 - `--days` refuses zero, negative, broken and infinite values with a clear message, instead of starting a run that cannot end well. Thanks to @MakaBaka67! (#64, #109)
 
