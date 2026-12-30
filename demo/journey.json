@@ -1,0 +1,9 @@
+{
+  "start": "2028-02-28T23:30",
+  "zones": ["Europe/Amsterdam", "America/New_York"],
+  "steps": [
+    { "path": "/invite", "expect": { "/sent": true }, "stable": ["/sent"] },
+    { "by": "1h" },
+    { "path": "/invite", "stable": ["/sent"] }
+  ]
+}

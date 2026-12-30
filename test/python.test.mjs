@@ -71,3 +71,13 @@ test('Python matrix sees the same local date through both clock changes', { skip
   assert.equal(result.total, 2);
   assert.ok(result.ok, JSON.stringify(result));
 });
+
+test('Python journey checks multiple fields across the spring clock change', { skip: skip || process.platform === 'win32' }, async () => {
+  const { Toolbox } = await import('../src/tools.mjs');
+  const box = new Toolbox();
+  const day = { path: '/', expect: { '/today': '2028-03-26', '/same': true }, stable: ['/today'] };
+  const out = await box.call('run_journey', { cwd: apps, command: [python, 'healthy.py'],
+    journey: { start: '2028-03-26T01:30', zones: [base.tz], steps: [day, { by: '1h' }, day] } });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.match(out.results[0].now, /T03:30:..\+02:00/);
+});

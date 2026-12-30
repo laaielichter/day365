@@ -27,6 +27,7 @@
   "license": "MIT",
   "keywords": [
     "api-testing",
+    "end-to-end-testing",
     "regression-testing",
     "calendar-testing",
     "time-zones",

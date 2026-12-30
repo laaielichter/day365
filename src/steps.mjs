@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
-import { after, moment } from './clock.mjs';
+import { after, moment, show } from './clock.mjs';
 import { read, validPointer } from './pointer.mjs';
 
 const path = { type: 'string', pattern: '^/(?!/)', description: 'Local path on the open app.' };
@@ -9,6 +9,8 @@ const by = { type: 'string', description: 'Elapsed time, e.g. 7d or 6h.' };
 const properties = {
   path, field, method: { type: 'string' }, body: {}, headers: { type: 'object', additionalProperties: { type: 'string' } },
   status: { type: 'integer', minimum: 100, maximum: 599, description: 'Expected status. Default any 2xx.' },
+  expect: { type: 'object', additionalProperties: true, description: 'JSON pointers mapped to expected values, all checked on one response.' },
+  stable: { type: 'array', items: { type: 'string' }, description: 'Compare each JSON pointer with its first stable check on this GET path in this sequence.' },
   equals: { description: 'Expected JSON value at field, including false or null.' },
 };
 export const steps = { type: 'array', minItems: 1, maxItems: 64, items: { oneOf: [
@@ -20,10 +22,19 @@ export const watch = { path, field, by, step: { type: 'string', description: 'Fi
 
 function validateRequest(a) {
   if (typeof a.path !== 'string' || !/^\/(?!\/)[!-~]*$/.test(a.path) || a.path.includes('#')) throw new Error('Use a local path like /account');
-  if (a.method !== undefined && !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/i.test(a.method)) throw new Error('Invalid method');
+  if (a.method !== undefined && (typeof a.method !== 'string' || !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/i.test(a.method))) throw new Error('Invalid method');
   if (a.status !== undefined && (!Number.isInteger(a.status) || a.status < 100 || a.status > 599)) throw new Error('Invalid status');
   if (a.field !== undefined && !validPointer(a.field)) throw new Error('Use a JSON pointer like /plan/active');
   if (Object.hasOwn(a, 'equals') && !a.field) throw new Error('equals needs field');
+  if (a.expect !== undefined) {
+    if (!a.expect || typeof a.expect !== 'object' || Array.isArray(a.expect) ||
+        !Object.keys(a.expect).length || !Object.keys(a.expect).every(validPointer))
+      throw new Error('expect needs a map of JSON pointers to expected values');
+  }
+  if (a.stable !== undefined) {
+    if (!Array.isArray(a.stable) || !a.stable.length || !a.stable.every(validPointer) || a.body !== undefined || (a.method ?? 'GET').toUpperCase() !== 'GET')
+      throw new Error('stable needs a list of JSON pointers on a GET without a body');
+  }
   if (a.headers !== undefined) {
     if (!a.headers || typeof a.headers !== 'object' || Array.isArray(a.headers)) throw new Error('Invalid headers');
     for (const [k,v] of Object.entries(a.headers)) {
@@ -33,7 +44,7 @@ function validateRequest(a) {
   }
 }
 
-async function sample(s, a) {
+async function sample(s, a, saved) {
   if (s.app.exited) throw new Error('The app has stopped.');
   const now = s.clock().now;
   const method = a.method ?? (a.body === undefined ? 'GET' : 'POST');
@@ -43,36 +54,65 @@ async function sample(s, a) {
   const result = { now, status: r.status };
   if (a.status === undefined ? r.status < 200 || r.status >= 300 : r.status !== a.status)
     result.error = r.error || `Expected ${a.status ?? '2xx'}`;
-  else if (a.field) {
-    const value = read(r.json, a.field);
-    if (value === undefined) result.error = 'Missing JSON field';
-    else if (Object.hasOwn(a, 'equals') && !isDeepStrictEqual(a.equals, value)) result.error = 'Unexpected JSON value';
-    return { result, value };
+  else if (a.field || a.expect || a.stable) {
+    const json = r.json;
+    const checks = Object.entries(a.expect ?? {});
+    if (a.field) checks.unshift([a.field, a.equals]);
+    for (const [pointer, expected] of checks) {
+      const actual = read(json, pointer);
+      if (actual === undefined || (expected !== undefined && !isDeepStrictEqual(expected, actual))) {
+        result.field = pointer;
+        result.error = actual === undefined ? 'Missing JSON field' : 'Unexpected JSON value';
+        return { result };
+      }
+    }
+    for (const pointer of a.stable ?? []) {
+      const key = JSON.stringify([a.path, pointer]), actual = read(json, pointer);
+      if (actual === undefined || (saved.has(key) && !isDeepStrictEqual(saved.get(key), actual))) {
+        result.field = pointer;
+        result.error = actual === undefined ? 'Missing JSON field' : 'Changed JSON value';
+        return { result };
+      }
+      if (!saved.has(key)) saved.set(key, actual);
+    }
+    return { result, value: a.field ? read(json, a.field) : undefined };
   }
   return { result };
 }
 
-export async function runSteps(s, { steps }, progress) {
+export function planSteps(steps, at, tz) {
   if (!Array.isArray(steps) || !steps.length || steps.length > 64) throw new Error('Give 1 to 64 steps');
   // Validate the entire sequence before sending even the first POST.
-  let at = s.app.now();
+  const schedule = [], uses = new Map();
   for (const a of steps) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Error('Invalid step');
     if (Object.hasOwn(a, 'path')) {
       if (Object.keys(a).some(k => !Object.hasOwn(properties, k))) throw new Error('Unknown request option');
       validateRequest(a);
+      for (const pointer of new Set(a.stable)) {
+        const key = JSON.stringify([a.path, pointer]);
+        uses.set(key, (uses.get(key) ?? 0) + 1);
+      }
+      schedule.push({ now: show(at, tz), method: (a.method ?? (a.body === undefined ? 'GET' : 'POST')).toUpperCase(), path: a.path.split('?')[0] });
     } else {
       if (Object.keys(a).length !== 1 || typeof (a.to ?? a.by) !== 'string') throw new Error('Use path, by or to per step');
-      const end = a.to !== undefined ? moment(a.to, at, s.rec.tz) : after(at, a.by, s.rec.tz);
+      const end = a.to !== undefined ? moment(a.to, at, tz) : after(at, a.by, tz);
       if (!(end > at && end - at <= 3700 * 864e5)) throw new Error('Travel must advance by at most ten years');
       at = end;
+      schedule.push({ now: show(at, tz), travel: true });
     }
   }
-  const results = [];
+  if ([...uses.values()].includes(1)) throw new Error('Repeat each stable pointer on at least two GET steps with the same path');
+  return schedule;
+}
+
+export async function runSteps(s, { steps }, progress) {
+  planSteps(steps, s.app.now(), s.rec.tz);
+  const results = [], saved = new Map();
   for (const a of steps) {
     progress(`Step ${results.length + 1}/${steps.length}`);
     let row;
-    if (a.path) row = (await sample(s, a)).result;
+    if (a.path) row = (await sample(s, a, saved)).result;
     else {
       const r = await s.travel(a);
       row = { now: r.now };

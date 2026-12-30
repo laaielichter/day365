@@ -17,6 +17,9 @@ const help = `day365: fast-forward your Node or Python app through a year and se
                 [--probe /account] [--stable /plan/active] -- node server.js
        Repeat --tz, --case, --probe or --stable. --plan needs no command.
        Cases: month-end, feb-end, leap-day, new-year, clock-forward, clock-back
+  day365 journey --demo               replay the built-in leap day example
+  day365 journey test.json --plan      preview steps and local dates
+  day365 journey test.json -- node server.js
   day365 diff before.json after.json   compare saved years or matrices
   day365 mcp          MCP server for coding agents
 
@@ -85,6 +88,23 @@ const live = async (tool, args) => {
     process.exit(out.ok === false ? 1 : 0);
   } catch (e) { fail(e.message); }
 };
+const journeyMode = own[0] === 'journey';
+let journey;
+if (journeyMode) {
+  own.shift();
+  if (own[0] === '--help' || own[0] === '-h') { console.log(help); process.exit(0); }
+  if (own[0] === '--demo') {
+    if (command.length || own.slice(1).some(a => a !== '--plan')) fail('Use journey --demo with optional --plan');
+    own[0] = here('../demo/journey.json');
+    o.cwd = here('../demo');
+    command.push(process.execPath, 'shop.cjs');
+  }
+  if (!own[0] || own[0].startsWith('-')) fail('Use journey test.json --plan or journey test.json -- node server.js');
+  const file = own.shift();
+  try { journey = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch { fail('Cannot read journey JSON file'); }
+  if (own[0] && !own[0].startsWith('-')) fail('Expected journey options');
+}
 const spec = {}, testing = own[0] === 'matrix';
 let preview = false;
 if (testing && own[1] && !own[1].startsWith('-')) fail('matrix expects options');
@@ -140,7 +160,8 @@ if (own[0] === 'demo') {
 }
 for (let i = 0; i < own.length; i++) {
   const a = own[i], v = () => own[++i] ?? fail(`${a} needs a value`);
-  if (testing && a === '--plan') preview = true;
+  if (journeyMode && !['--plan','--env','--port','--ready','--allow-net','--json','--help','-h'].includes(a) && !/^--(postgres|mysql)(=.+)?$/.test(a)) fail(`journey does not support ${a}`);
+  if ((testing || journeyMode) && a === '--plan') preview = true;
   else if (testing && a === '--year') spec.year = Number(v());
   else if (testing && a === '--case') (spec.cases ??= []).push(v());
   else if (testing && a === '--stable') (spec.stable ??= []).push(v());
@@ -167,6 +188,18 @@ for (let i = 0; i < own.length; i++) {
   else if (a === '--json') json = true;
   else if (a === '--verbose') { o.verbose = true; o.log = (l) => console.error(l); }
   else fail(`unknown option ${a}. Try --help`);
+}
+if (journeyMode) {
+  const { Toolbox } = await import('../src/tools.mjs');
+  if (!preview && !command.length) fail('journey needs --plan or an app command after --');
+  const box = new Toolbox({ patience: 86400 });
+  try {
+    const args = { journey, command, cwd: o.cwd, env: o.env, allow_net: o.allowNet, port: o.port, ready: o.ready, postgres: o.postgres, mysql: o.mysql };
+    let out = preview ? await box.call('plan_journey', { journey }) : await box.call('run_journey', args);
+    while (out.running) out = await box.call('wait', { id: out.id });
+    await new Promise(resolve => process.stdout.write(JSON.stringify(out, null, 2) + '\n', resolve));
+    process.exit(out.ok === false ? 1 : 0);
+  } catch (e) { fail(e.message); }
 }
 if (testing) {
   const { plan, matrix } = await import('../src/matrix.mjs');

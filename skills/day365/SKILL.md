@@ -7,7 +7,7 @@ description: Time travel for a Node or Python app. Jump to any date or run a sim
 
 Tests prove that an app works now. Day365 gives the app its own clock, so you can go to the day it breaks.
 
-Use the MCP tools (`scan`, `compare_reports`, `plan_matrix`, `run_matrix`, `open_app`, `run_steps`, `watch_field`, `travel`, `request`, `logs`, `close_app`, `run_year`, `wait`) if you have them. Otherwise use the shell commands below: they do the same and answer in JSON.
+Use the MCP tools (`scan`, `plan_journey`, `run_journey`, `compare_reports`, `plan_matrix`, `run_matrix`, `open_app`, `run_steps`, `watch_field`, `travel`, `request`, `logs`, `close_app`, `run_year`, `wait`) if you have them. Otherwise use the shell commands below: they do the same and answer in JSON.
 
 ## Steps
 
@@ -31,6 +31,12 @@ Use the MCP tools (`scan`, `compare_reports`, `plan_matrix`, `run_matrix`, `open
 
    Then `npx day365 --tz Europe/Amsterdam --json -- node server.js`. Every finding has `where`, `hint` and `recheck`: fix it, then run `recheck`. End with one full run without findings of level `break`.
 5. **Report** the day, the cause and the fix in plain words. Also report `databaseClockFiles` and `blockedHosts`: those parts were not simulated.
+
+## Replay a session across time zones
+
+Use `plan_journey` with a `journey` object containing a fixed ISO `start`, a list of `zones` and up to 64 `steps`. Review writes in the original file. Add `command` outside the journey for `run_journey`. With a shell, use `npx day365 journey account.json --plan`, then `npx day365 journey account.json -- node server.js`. Use a disposable database.
+
+Check several fields in one GET with `"expect":{"/active":true,"/plan":"paid"}`. Add `"stable":["/id"]` to both GETs on either side of a jump to catch identity changes. Each zone gets a fresh session. Diagnose the first failing step per zone, then put `retryZones` into `zones` for a focused rerun. Rerun all zones before declaring success. Never commit credentials or tokens.
 
 ## Verify a fix against a baseline
 
