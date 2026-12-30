@@ -71,6 +71,16 @@ test('the demo finds all four planted bugs, the same way twice', () => {
   for (const k of ['timer-overflow', 'promise: billed', 'promise: report', 'status']) assert.ok(a.some((x) => k.split(': ').every((w) => x.includes(w))), `${k} missing in ${a}`);
 });
 
+test('--days needs a positive whole number', () => {
+  const days = (n) => spawnSync(process.execPath, [path.join(root, 'bin/day365.mjs'), '--days', n, '--help'], { encoding: 'utf8' });
+  for (const n of ['1.5', '-3', '0', 'Infinity', 'abc']) {
+    const p = days(n);
+    assert.equal(p.status, 2, n);
+    assert.match(p.stderr, /--days must be a positive whole number/);
+  }
+  assert.equal(days('1').status, 0);
+});
+
 test('a clear message when the app never answers', () => {
   const p = spawnSync(process.execPath, [path.join(root, 'bin/day365.mjs'), '--', process.execPath, '-e', 'process.exit(3)'], { encoding: 'utf8', cwd: apps });
   assert.equal(p.status, 2); assert.match(p.stderr, /did not answer on port/);

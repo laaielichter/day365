@@ -1,6 +1,6 @@
 {
   "name": "day365",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Your app works today. Will it work on day 365? Fast-forward a Node or Python app through a year and see what breaks.",
   "mcpName": "io.github.laaielichter/day365",
   "type": "module",

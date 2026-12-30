@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- `--days` refuses zero, negative, broken and infinite values with a clear message, instead of starting a run that cannot end well. Thanks to @MakaBaka67! (#64, #109)
+
 ## 0.8.0
 
 - Preview and replay a saved API journey in up to eight time zones with `plan_journey` and `run_journey`. Each zone has a fresh app and cookies. Failures show the step, local time and affected field.
