@@ -102,6 +102,9 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
   .strip div { font-size: .62rem; gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+#matrix select { font: inherit; color: var(--ink); background: white; border: 2px solid; padding: .5rem; max-width: 100%; }
+#matrix label { display: inline-grid; gap: .4rem; margin: 0 1rem 1rem 0; font-weight: 700; }
+#matrix pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 1rem; }
 </style>
 </head>
 <body>
@@ -128,6 +131,26 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
       <figure class="strip"><figcaption>Version 2.5.13, first 20 days</figcaption><div id="before"></div></figure>
       <figure class="strip"><figcaption>Same app with a two-line fix</figcaption><div id="after"></div></figure>
       <p>Filled days: maintenance started. Dashed days: it should have.</p>
+    </div>
+  </div></section>
+
+  <section id="matrix"><div class="wrap split">
+    <div>
+      <h2>Does access survive the clock change?</h2>
+      <p>Three requests check the same account an hour before, at and an hour after the change. Day365 flags a missing or changed field even when every request returns 200.</p>
+      <p>Use your own test endpoint and a field that should stay the same. Each case starts a fresh app without login cookies.</p>
+      <a href="https://github.com/laaielichter/day365#test-a-calendar-boundary-in-three-requests">Read the matrix guide for MCP and CLI</a>
+    </div>
+    <div>
+      <label>Boundary<select id="edge">
+        <option value="clock-back">Clocks go back</option><option value="clock-forward">Clocks go forward</option>
+        <option value="leap-day">Leap day</option><option value="month-end">End of January</option>
+        <option value="feb-end">End of February</option><option value="new-year">New year</option>
+      </select></label>
+      <label>Time zone<select id="zone"><option>Europe/Amsterdam</option><option>America/New_York</option><option>Australia/Lord_Howe</option></select></label>
+      <label>App<select id="runtime"><option>node server.js</option><option>python app.py</option></select></label>
+      <pre aria-live="polite"><code id="matrix-command">npx day365 matrix --year 2028 --tz Europe/Amsterdam --case clock-back --probe /account --stable /plan/active -- node server.js</code></pre>
+      <button type="button" id="matrix-copy">Copy command</button>
     </div>
   </div></section>
 
@@ -249,6 +272,17 @@ if (matchMedia('(prefers-reduced-motion: reduce)').matches || location.hash === 
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText($('cmd').textContent); $('copy').textContent = 'Copied'; } catch { const r = document.createRange(); r.selectNodeContents($('cmd')); getSelection().removeAllRanges(); getSelection().addRange(r); $('copy').textContent = 'Selected'; } setTimeout(() => { $('copy').textContent = 'Copy'; }, 1800); };
 const strip = (id, ran) => { for (let d = 1; d <= 20; d++) { const c = document.createElement('i'); c.textContent = d; if (ran.includes(d)) c.className = 'ran'; else if ((d - 1) % 3 === 0) c.className = 'miss'; $(id).append(c); } $(id).setAttribute('role', 'img'); $(id).setAttribute('aria-label', `Started on days ${ran.join(', ')}`); };
 strip('before', [1]); strip('after', [1, 4, 7, 10, 13, 16, 19]);
+function updateMatrix() {
+  $('matrix-command').textContent = `npx day365 matrix --year 2028 --tz ${$('zone').value} --case ${$('edge').value} --probe /account --stable /plan/active -- ${$('runtime').value}`;
+  $('matrix-copy').textContent = 'Copy command';
+}
+$('matrix').onchange = updateMatrix;
+$('matrix-copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('matrix-command').textContent);
+    $('matrix-copy').textContent = 'Copied';
+  } catch { $('matrix-copy').textContent = 'Select the command to copy it'; }
+};
 </script>
 </body>
 </html>

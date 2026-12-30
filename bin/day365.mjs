@@ -12,6 +12,10 @@ const help = `day365: fast-forward your Node or Python app through a year and se
   day365 demo         see it work on a small shop with four planted bugs
   day365 init         write a day365.scenario.mjs to fill in
   day365 scan [dir]   list what depends on time in the source code
+  day365 matrix [--plan] [--year 2028] [--tz UTC] [--case leap-day]
+                [--probe /account] [--stable /plan/active] -- node server.js
+       Repeat --tz, --case, --probe or --stable. --plan needs no command.
+       Cases: month-end, feb-end, leap-day, new-year, clock-forward, clock-back
   day365 mcp          MCP server for coding agents
 
 Travel with one app that stays open. Every command answers in JSON:
@@ -61,7 +65,10 @@ if (own[0] === 'init') {
 }
 const say = (v) => console.log(JSON.stringify(v, null, 2));
 const live = async (tool, args) => { try { say(await (await import('../src/live.mjs')).command(tool, args)); process.exit(0); } catch (e) { fail(e.message); } };
-const opening = own[0] === 'open';
+const spec = {}, testing = own[0] === 'matrix';
+let preview = false;
+if (testing) own.shift();
+const opening = !testing && own[0] === 'open';
 if (opening) own.shift();
 else if (own[0] === 'mcp') { (await import('../src/mcp.mjs')).serve(); await new Promise(() => {}); }
 else if (own[0] === 'keep') { process.removeAllListeners('SIGTERM'); process.removeAllListeners('SIGINT'); process.removeAllListeners('SIGHUP'); (await import('../src/live.mjs')).keep(); await new Promise(() => {}); }
@@ -103,7 +110,13 @@ if (own[0] === 'demo') {
 }
 for (let i = 0; i < own.length; i++) {
   const a = own[i], v = () => own[++i] ?? fail(`${a} needs a value`);
-  if (a === '-h' || a === '--help') { console.log(help); process.exit(0); }
+  if (testing && a === '--plan') preview = true;
+  else if (testing && a === '--year') spec.year = Number(v());
+  else if (testing && a === '--case') (spec.cases ??= []).push(v());
+  else if (testing && a === '--stable') (spec.stable ??= []).push(v());
+  else if (testing && a === '--tz') (spec.zones ??= []).push(v());
+  else if (testing && ['--start', '--days', '--scenario', '--in-place', '--no-control', '--verbose'].includes(a)) fail(`matrix does not support ${a}`);
+  else if (a === '-h' || a === '--help') { console.log(help); process.exit(0); }
   else if (a === '--probe') o.probes.push(v());
   else if (a === '--scenario') o.scenario = path.resolve(v());
   else if (a === '--days') o.days = +v() || fail('--days must be a number');
@@ -119,6 +132,16 @@ for (let i = 0; i < own.length; i++) {
   else if (a === '--json') json = true;
   else if (a === '--verbose') { o.verbose = true; o.log = (l) => console.error(l); }
   else fail(`unknown option ${a}. Try --help`);
+}
+if (testing) {
+  const { plan, matrix } = await import('../src/matrix.mjs');
+  if (!preview && !command.length) fail('matrix needs --plan or an app command after --');
+  if (o.probes.length) spec.probes = o.probes;
+  try {
+    const out = preview ? plan(spec) : await matrix(o, spec);
+    await new Promise(resolve => process.stdout.write(JSON.stringify(out, null, 2) + '\n', resolve));
+    process.exit(out.ok === false ? 1 : 0);
+  } catch (e) { fail(e.message); }
 }
 if (!command.length) { console.log(help); process.exit(2); }
 if (opening) await live('open_app', { command, env: o.env, tz: o.tz, allow_net: o.allowNet, ...Object.fromEntries(['port', 'ready', 'postgres', 'mysql'].filter((k) => o[k] !== undefined).map((k) => [k, o[k]])), ...(o.start === undefined ? {} : { start: new Date(o.start).toISOString() }) });

@@ -62,3 +62,12 @@ test('Python: nothing reaches the internet unless allowed', { skip }, async () =
 test('an app without a clock is refused, not called healthy', { skip }, async () => {
   await assert.rejects(run({ ...base, command: [python, '-I', 'broken.py'], days: 1 }), /could not give it a clock/);
 });
+
+test('Python matrix sees the same local date through both clock changes', { skip: skip || process.platform === 'win32' }, async () => {
+  const { matrix } = await import('../src/matrix.mjs');
+  const result = await matrix({ ...base, command: [python, 'healthy.py'] }, {
+    zones: [base.tz], cases: ['clock-forward', 'clock-back'], year: 2028, stable: ['/today'],
+  });
+  assert.equal(result.total, 2);
+  assert.ok(result.ok, JSON.stringify(result));
+});

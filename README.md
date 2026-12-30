@@ -37,6 +37,34 @@ A small shop with four planted bugs. A normal test passes. A year does not:
   day  91  2027-04-02  BREAKS  GET /invite answers 500 instead of 200 (and never recovers)
 ```
 
+## Test a calendar boundary in three requests
+
+Does a paid account lose access at midnight even though the API still says HTTP 200? Preview the dates without starting your app, then check a field that should stay the same.
+
+```sh
+npx day365 matrix --plan --year 2028
+npx day365 matrix --year 2028 --tz Europe/Amsterdam --tz America/New_York \
+  --probe /account --stable /plan/active -- node server.js
+```
+
+Each case starts a fresh app copy. Day365 sends a GET one hour before the boundary, at the boundary and one hour later. Every response must be 2xx. Each optional `--stable` JSON pointer must exist and match its first value on that path. The report shows the time, path and failing field without printing the response body. Use test data and paths without secrets.
+
+| Select with `--case` | What it crosses |
+| --- | --- |
+| `month-end`, `feb-end` | January into February, February into March |
+| `leap-day`, `new-year` | Start of February 29, start of the following year |
+| `clock-forward`, `clock-back` | First local offset change in each direction |
+
+The default is all six cases in UTC, Amsterdam and New York for the current UTC year. Repeat flags for up to 8 zones, 8 paths and 12 fields. Unavailable dates appear in `skipped`. Exit codes are 0 for success, 1 for failed checks and 2 for setup errors, including an empty run.
+
+**MCP** uses `plan_matrix` for the preview and `run_matrix` for the checks. For example, pass this to `run_matrix` and merge a failing row’s `retry` into the same arguments after a fix.
+
+```json
+{"command":["python","app.py"],"year":2028,"zones":["Europe/Amsterdam"],"cases":["clock-back"],"probes":["/account"],"stable":["/plan/active"]}
+```
+
+These short checks are stateless and skip scenario files. Use live travel for login cookies and a full year for problems that build up over time. External databases can persist between cases. Use a disposable database. On Windows, Python can only use the computer’s zone.
+
 ## For coding agents
 
 An agent tests what works now and calls it done. Day365 gives it a clock it can turn:
@@ -172,7 +200,7 @@ The app runs in a copy of its folder and its Node or Python code cannot reach ot
 
 ## How it compares
 
-Other tools change what time it is. Then you still have to know what to look for.
+Freezegun and Sinon let a test advance a clock. Day365 can also choose the dates for you. For 2028, the default matrix runs 16 cases across three zones and lists the two clock changes that UTC skips. The full-year runner checks for problems between those dates.
 
 | | Runs the whole app, unchanged | Jobs and timers in between run | Database follows | Finds the bug for you | Made for agents |
 | --- | --- | --- | --- | --- | --- |
@@ -180,7 +208,7 @@ Other tools change what time it is. Then you still have to know what to look for
 | [Sinon](https://github.com/sinonjs/fake-timers), Jest and Vitest fake timers | no, inside a test | yes, without real I/O | no | no | no |
 | [libfaketime](https://github.com/wolfcw/libfaketime) | yes | only at the speed you set | if you set it up there too | no | no |
 | [Chrono Mock](https://github.com/donislawdev/ChronoMock) | yes, on Windows | sped up, at most a day a minute | no | no | JSON output |
-| Day365 | yes, Node and Python | yes | PostgreSQL, MySQL, MariaDB, SQLite | yes | yes, MCP, skill and JSON |
+| Day365 | yes, Node and Python | yes | PostgreSQL, MySQL, MariaDB, SQLite | yes | yes, calendar matrix, MCP, skill and JSON |
 
 Need one function on a fixed date? Use the tools for tests: they are smaller and faster. Another language than Node or Python? Use libfaketime.
 

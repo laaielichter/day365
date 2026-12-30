@@ -117,3 +117,33 @@ test('every file names the same version', () => {
   assert.deepEqual([s.version, s.packages[0].version, read('.claude-plugin/plugin.json').version, s.name], [p.version, p.version, p.version, p.mcpName]);
   assert.ok(s.description.length <= 100);
 });
+
+test('matrix plans real local transitions, including half hours and absent cases', () => {
+  const r = spawnSync(process.execPath, [bin, 'matrix', '--plan', '--year', '2027', '--tz', 'Australia/Lord_Howe', '--tz', 'UTC'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const { runs, skipped } = JSON.parse(r.stdout);
+  assert.equal(skipped.length, 4);
+  assert.equal(runs.find(x => x.edge === 'clock-forward').boundary, '2027-10-03T02:30:00+11:00');
+  assert.equal(runs.find(x => x.edge === 'clock-back').boundary, '2027-04-04T01:30:00+10:30');
+});
+
+test('matrix finds a changed field behind HTTP 200 and can retry just that case', async t => {
+  const cwd = folder({ 'app.cjs': `require('node:http').createServer((q, r) => {
+    const leap = new Date().getDate() === 29;
+    r.end(JSON.stringify({ plan: { 'a/b': leap ? 'private' : 'active' }, other: Date.now() }));
+  }).listen(process.env.PORT);` });
+  const c = client(t);
+  const args = { cwd, command: [process.execPath, 'app.cjs'], year: 2028, zones: ['UTC'], cases: ['leap-day','new-year'], stable: ['/plan/a~1b'] };
+  const pending = (await c.call('run_matrix', { ...args, wait_seconds: 0 })).structuredContent;
+  const out = (await c.call('wait', { id: pending.id })).structuredContent;
+  assert.equal(out.failed, 1);
+  assert.equal(out.results[1].ok, true);
+  assert.match(out.results[0].failures[0].now, /^2028-02-29T00:00:/);
+  assert.deepEqual(out.results[0].retry.cases, ['leap-day']);
+  assert.ok(!JSON.stringify(out).includes('private'));
+  const r = spawnSync(process.execPath, [bin, 'matrix', '--year', '2028', '--tz', 'UTC', '--case', 'leap-day', '--stable', '/plan/a~1b', '--', ...args.command], { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(JSON.parse(r.stdout).failed, 1);
+  assert.ok((await c.call('run_matrix', { ...args, stable: ['bad'] })).isError);
+  await c.end();
+});

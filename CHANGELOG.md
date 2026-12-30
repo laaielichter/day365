@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Preview calendar boundaries across time zones with `day365 matrix --plan` or `plan_matrix`.
+- Check a fresh Node or Python app before, at and after each boundary with `day365 matrix` or `run_matrix`. Catch missing or changed JSON fields even on HTTP 200.
+- Get local timestamps, skipped cases and focused retry arguments. Build a command on the Day365 website.
+
 ## 0.4.0
 
 Made for coding agents of every kind.

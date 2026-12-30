@@ -1,4 +1,5 @@
 // What an agent can do with Day365. The MCP server and the commands open, travel, get, logs and close all use this.
+import { edges, plan, matrix } from './matrix.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, run } from './runner.mjs';
@@ -36,7 +37,19 @@ const START = {
 const APP = str('Which app, as given by open_app. Not needed when one is open.');
 const WAIT = num('Answer after this many seconds, even when it is not done. Then call wait. Default 45.', { minimum: 0, maximum: 3600 });
 
+const CALENDAR = {
+  year: num('Calendar year. Default current UTC year.', { minimum: 1970, maximum: 9998 }),
+  zones: { ...strings('Time zones. Default UTC, Europe/Amsterdam and America/New_York.'), minItems: 1, maxItems: 8 },
+  cases: { type: 'array', items: { type: 'string', enum: edges }, minItems: 1, maxItems: edges.length, description: 'Default all. month-end is January into February.' },
+};
+const { start, tz, ...MATRIX_START } = START;
 export const TOOLS = [
+  { name: 'plan_matrix', title: 'Preview calendar boundaries', readOnly: true, properties: CALENDAR,
+    description: 'List local start, boundary and end times and skipped cases for run_matrix. Runs no app.' },
+  { name: 'run_matrix', title: 'Test calendar boundaries across time zones', required: ['command'],
+    properties: { ...MATRIX_START, ...CALENDAR, probes: strings('GET paths expected to return 2xx. Default /.'),
+      stable: strings('JSON pointers that must exist and stay equal on every path, e.g. /plan/active.'), wait_seconds: WAIT },
+    description: 'Start a fresh app per case and zone. Check endpoints one hour before, at and an hour after each boundary. No cookies or scenario. Merge retry into original arguments to repeat one failure.' },
   { name: 'scan', title: 'Find time bugs in source code', readOnly: true, properties: { dir: str('Folder to read. Default: the current one.'), limit: num('At most this many places. Default 60.', { minimum: 1, maximum: 500 }) },
     description: 'Start here. Reads JavaScript, TypeScript, Python and SQL and lists every place that depends on time: bugs that are certain, risks to prove, and promises to test. Also guesses how to start the app. Takes seconds and runs nothing.' },
   { name: 'open_app', title: 'Start an app on simulated time', required: ['command'], properties: { ...START, wait_seconds: WAIT },
@@ -49,7 +62,7 @@ export const TOOLS = [
   { name: 'close_app', title: 'Stop the app', properties: { app: APP }, description: 'Stops the app and removes its copy and its databases.' },
   { name: 'run_year', title: 'Run a whole year and report what breaks', required: ['command'], properties: { ...START, days: num('How far. Default 365.', { minimum: 1, maximum: 3700 }), probes: strings('Pages to visit every simulated day. Default: /'), scenario: str('File with daily actions and promises. Default: day365.scenario.mjs in the folder, if it exists.'), wait_seconds: WAIT },
     description: 'The full check. Runs the app through a year and reports crashes, failing pages, broken promises, missed or doubled jobs, new errors and growing memory. Every finding has the day, the place in the code, a hint and a command that checks it again fast.' },
-  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel or run_year when that took longer than wait_seconds.' },
+  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_matrix or run_year when that took longer than wait_seconds.' },
 ].map(({ name, title, description, properties, required, readOnly }) => ({
   name, title, description, inputSchema: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false },
   annotations: { title, readOnlyHint: !!readOnly, destructiveHint: false, idempotentHint: !!readOnly, openWorldHint: false },
@@ -172,6 +185,11 @@ export class Toolbox {
     for (const k of Object.keys(a)) if (!Object.hasOwn(properties, k)) throw new Error(`${name} has no ${k}. It has: ${Object.keys(properties).join(', ')}`);
     for (const k of required) if (a[k] === undefined) throw new Error(`${name} needs ${k}`);
     switch (name) {
+      case 'plan_matrix': return plan(a);
+      case 'run_matrix': {
+        const o = options(a);
+        return this.within('matrix', a.wait_seconds, tell, state => matrix(o, a, state));
+      }
       case 'scan': return scan(a.dir ?? '.', { limit: a.limit });
       case 'open_app': {
         const o = options(a);
