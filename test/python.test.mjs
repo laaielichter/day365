@@ -53,11 +53,15 @@ test('Python: a dying thread and an expired key are found on the right day', { s
   assert.ok(!r.findings.some((f) => f.kind === 'log' && /File "|raise /.test(f.title)), JSON.stringify(r.findings));
 });
 
-test('Python: nothing reaches the internet unless allowed', { skip }, async () => {
-  const r = await last({ command: [python, 'broken.py'], days: 1 }, '/out');
-  assert.match(r.text, /blocked by day365/);
-  assert.ok(r.year.events.some((e) => e.type === 'blocked' && e.host === 'example.com'));
-});
+for (const [url, host] of [['/out','destination.invalid'], ['/via-proxy','proxy.invalid']]) {
+  test(`Python: nothing reaches the internet through ${host}`, { skip }, async () => {
+    const proxy = 'http://inherited.invalid:8080';
+    const env = { http_proxy:proxy, HTTP_PROXY:proxy, NO_PROXY:'', no_proxy:'' };
+    const r = await last({ command:[python, 'broken.py'], days:1, env }, url);
+    assert.match(r.text, /blocked by day365/);
+    assert.deepEqual(r.year.events.filter(e => e.type === 'blocked').map(e => e.host), [host]);
+  });
+}
 
 test('an app without a clock is refused, not called healthy', { skip }, async () => {
   await assert.rejects(run({ ...base, command: [python, '-I', 'broken.py'], days: 1 }), /could not give it a clock/);
