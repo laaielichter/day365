@@ -17,6 +17,8 @@ const help = `day365: fast-forward your Node or Python app through a year and se
                 [--probe /account] [--stable /plan/active] -- node server.js
        Repeat --tz, --case, --probe or --stable. --plan needs no command.
        Cases: month-end, feb-end, leap-day, new-year, clock-forward, clock-back
+  day365 reduce test.json -- node app.js    repeat synthetic writes in fresh apps
+  day365 replay test.json reduction.json [--plan] [-- node app.js]
   day365 journey --demo               replay the built-in leap day example
   day365 journey test.json --plan      preview steps and local dates
   day365 journey test.json -- node server.js
@@ -88,6 +90,26 @@ const live = async (tool, args) => {
     process.exit(out.ok === false ? 1 : 0);
   } catch (e) { fail(e.message); }
 };
+if (own[0] === 'reduce' || own[0] === 'replay') {
+  const reducing = own[0] === 'reduce', plan = own[3] === '--plan';
+  if (own.length !== (reducing ? 2 : plan ? 4 : 3) || (plan ? command.length : !command.length))
+    fail('Use reduce test.json -- node app.js or replay test.json reduction.json --plan or -- node app.js');
+  const { Toolbox } = await import('../src/tools.mjs');
+  const box = new Toolbox({ patience: 86400 });
+  try {
+    const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const args = { journey:read(own[1]) };
+    if (!reducing) {
+      args.recipe = read(own[2])?.recipe;
+      if (!args.recipe) fail('Missing reduction recipe');
+    }
+    if (!plan) args.command = command;
+    let out = await box.call(reducing ? 'reduce_journey' : plan ? 'plan_journey' : 'run_journey', args);
+    while (out.running) out = await box.call('wait', { id:out.id });
+    await new Promise(resolve => process.stdout.write(JSON.stringify(out, null, 2) + '\n', resolve));
+    process.exit(out.ok === false ? 1 : 0);
+  } catch (e) { fail(e.message); }
+}
 const journeyMode = own[0] === 'journey';
 let journey;
 if (journeyMode) {

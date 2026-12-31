@@ -88,6 +88,8 @@ Already have two reports? Use `npx day365 diff before.json after.json` or MCP `c
 
 Year comparisons match kind, title and selected source locations. Matrix comparisons match the zone, boundary, check and failing sample. Changing a message or moving a source line can look like a new finding. Keep the same test data, environment and scenario contents. Day365 cannot verify those from a report. [Compare approaches for coding agents](https://github.com/laaielichter/day365/blob/main/docs/agent-testing.md).
 
+[Reduce a reproducible HTTP failure](docs/reduction.md) with `day365 reduce` or MCP `reduce_journey`. This repeats and modifies writes. Use only disposable synthetic fixtures.
+
 ## Run 49 operations in one agent call
 
 With an app already open, use `run_steps` to chain up to 64 requests and jumps. Cookies follow simulated time. For example, check a test session after six hours.

@@ -72,3 +72,7 @@ Use `plan_matrix` or `npx day365 matrix --plan --year 2028` to see which boundar
 - The app runs in a copy of the folder and cannot reach the internet. A database on this machine is still the real one: use `--postgres` or `--mysql`, or point the app at a test database first.
 - Never use `--in-place` or `--allow-net` unless the user asks for it.
 - Levels: `break` is wrong, `warn` deserves a look, `info` is a question for the user.
+
+## Reduce one HTTP failure
+
+For a single failing zone, `reduce_journey` can shrink requests, fixture fields and elapsed jumps. Obtain authorization for repeated modified writes. Use only disposable synthetic fixtures. Pass the original journey and returned recipe to `plan_journey` before replay with `run_journey`.

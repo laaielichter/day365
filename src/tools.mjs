@@ -1,5 +1,6 @@
 // What an agent can do with Day365. The MCP server and the commands open, travel, get, logs and close all use this.
 import { journey, planJourney, runJourney } from './journey.mjs';
+import { reduce, materialize } from './reduce.mjs';
 import { edges, plan, matrix } from './matrix.mjs';
 import { steps, watch, runSteps, watchField } from './steps.mjs';
 import { compare, loadReport } from './compare.mjs';
@@ -47,7 +48,21 @@ const CALENDAR = {
 };
 const { start, tz, ...MATRIX_START } = START;
 const BASELINE = str('Optional path to a reference JSON report relative to cwd. Return only the comparison. Pin start or year for reproducible coverage.');
+const recipe = {
+  type: 'object', additionalProperties: false, required: ['schema','source','keep'],
+  properties: { schema: { const: 'day365.reduction.v1' }, source: { type:'string', pattern:'^[0-9a-f]{64}$' },
+    keep: { type:'array', minItems:1, maxItems:64, items: {
+      type:'object', additionalProperties:false, required:['step'], properties: {
+        step:{type:'integer', minimum:1, maximum:64}, minutes:{type:'integer', minimum:1},
+        omit:{type:'array', maxItems:32, items:{type:'integer', minimum:0, maximum:31}}
+      }
+    } }
+  }
+};
 export const TOOLS = [
+  { name: 'reduce_journey', title: 'Minimize one reproducible HTTP failure', required: ['command','journey'],
+    properties: { command: START.command, cwd: START.cwd, journey, budget: num('Maximum fresh launches including confirmation. Default 16.', {minimum:2,maximum:32}), wait_seconds: WAIT },
+    description: 'One zone. Repeats and modifies requests, including writes. Use only disposable synthetic fixtures. Returns a recipe after fresh confirmation. Review with plan_journey before replay. Cooperative two-minute limit.' },
   { name: 'plan_journey', title: 'Preview an API journey across time zones', readOnly: true, required: ['journey'], properties: { journey },
     description: 'Validate the full sequence and preview local times, methods and paths without running the app. Review writes before running.' },
   { name: 'run_journey', title: 'Test an API journey across time zones', required: ['command','journey'],
@@ -78,10 +93,11 @@ export const TOOLS = [
   { name: 'close_app', title: 'Stop the app', properties: { app: APP }, description: 'Stops the app and removes its copy and its databases.' },
   { name: 'run_year', title: 'Run a whole year and report what breaks', required: ['command'], properties: { ...START, baseline: BASELINE, days: num('How far. Default 365.', { minimum: 1, maximum: 3700 }), probes: strings('Pages to visit every simulated day. Default: /'), scenario: str('File with daily actions and promises. Default: day365.scenario.mjs in the folder, if it exists.'), wait_seconds: WAIT },
     description: 'The full check. Runs the app through a year and reports crashes, failing pages, broken promises, missed or doubled jobs, new errors and growing memory. Every finding has the day, the place in the code, a hint and a command that checks it again fast.' },
-  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_steps, watch_field, run_journey, run_matrix or run_year when that took longer than wait_seconds.' },
+  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_steps, watch_field, reduce_journey, run_journey, run_matrix or run_year when that took longer than wait_seconds.' },
 ].map(({ name, title, description, properties, required, readOnly }) => ({
-  name, title, description, inputSchema: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false },
-  annotations: { title, readOnlyHint: !!readOnly, destructiveHint: false, idempotentHint: !!readOnly, openWorldHint: false },
+  name, title, description, inputSchema: { type: 'object',
+    properties: ['plan_journey', 'run_journey'].includes(name) ? { ...properties, recipe } : properties, ...(required ? { required } : {}), additionalProperties: false },
+  annotations: { title, readOnlyHint: !!readOnly, destructiveHint: name === 'reduce_journey', idempotentHint: !!readOnly, openWorldHint: false },
 }));
 
 function options(a) {
@@ -194,13 +210,20 @@ export class Toolbox {
     if (r.error) throw r.error;
     return r.value;
   }
-  async call(name, a = {}, tell) {
+  async call(name, a = {}, tell, signal) {
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) throw new Error(`There is no tool ${name}. There are: ${TOOLS.map((t) => t.name).join(', ')}`);
     const { properties, required = [] } = tool.inputSchema;
     for (const k of Object.keys(a)) if (!Object.hasOwn(properties, k)) throw new Error(`${name} has no ${k}. It has: ${Object.keys(properties).join(', ')}`);
     for (const k of required) if (a[k] === undefined) throw new Error(`${name} needs ${k}`);
+    if (a.recipe !== undefined) a = { ...a, journey: materialize(a.journey, a.recipe) };
     switch (name) {
+      case 'reduce_journey': {
+        const o = options(a);
+        return this.within('reduce', a.wait_seconds, tell, state =>
+          reduce(a.journey, (spec, check) => runJourney(o, spec,
+            app => new Session('reduce', app), message => { check(); state(message); }), a.budget, () => this.closed || signal?.aborted));
+      }
       case 'plan_journey': return planJourney(a.journey);
       case 'run_journey': {
         const o = options(a);

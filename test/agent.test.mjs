@@ -29,6 +29,72 @@ test('moments: month ends, clock changes and leap days', () => {
   assert.throws(() => moment('dst', now, 'UTC'), /no daylight saving/); assert.throws(() => after(now, 'soon', tz), /not a length of time/);
 });
 
+test('reduce isolates a timed failure and verifies it in a fresh app', {timeout: 90000}, async t => {
+  const c = client(t);
+  const cwd = folder({'app.cjs': `
+    let active = false;
+    const start = Date.now();
+    require('node:http').createServer(async (q,r) => {
+      if (q.url === '/setup') {
+        let data = '';
+        for await (const chunk of q) data += chunk;
+        active = JSON.parse(data).required === true;
+      }
+      r.end(JSON.stringify({ok:!(active && q.url === '/test' && Date.now()-start > 150000)}));
+    }).listen(process.env.PORT)`});
+  const journey = {start:'2028-01-01', zones:['UTC'], steps:[
+    {path:'/noise'}, {path:'/setup',body:{unused:'hidden',required:true}}, {by:'8m'},
+    {path:'/test',expect:{'/ok':true}}, {path:'/after'}
+  ]};
+  const command = [process.execPath,'app.cjs'];
+  const result = await c.call('reduce_journey',{cwd,command,journey,wait_seconds:80});
+  assert.equal(result.isError, undefined, result.content[0].text);
+  const {recipe,runs} = result.structuredContent;
+  assert.ok(runs <= 16);
+  assert.deepEqual(recipe.keep,[{step:2,omit:[0]},{step:3,minutes:3},{step:4}]);
+  assert.doesNotMatch(JSON.stringify(recipe),/hidden|unused/);
+  const replay = await c.call('run_journey',{cwd,command,journey,recipe});
+  assert.equal(replay.structuredContent.results[0].failedStep,3);
+  const plan = await c.call('plan_journey',{journey,recipe});
+  assert.equal(plan.structuredContent.requests,2);
+  const changed = await c.call('plan_journey',{journey:{...journey,start:'2029-01-01'},recipe});
+  assert.match(changed.content[0].text,/RECIPE_MISMATCH/);
+  await c.end();
+});
+
+test('reducer rejects flaky failures, healthy runs and cancellation', async () => {
+  const {reduce} = await import('../src/reduce.mjs');
+  const spec = {start:'2028-01-01',zones:['UTC'],steps:[{path:'/'}]};
+  const run = async () => ({results:[{ok:true}]});
+  let first = true;
+  const flaky = async () => {
+    if (!first) return run();
+    first=false;
+    return {results:[{failedStep:1,failure:{status:500,error:'Expected 2xx'}}]};
+  };
+  assert.equal((await reduce(spec,run)).code,'NO_FAILURE');
+  assert.equal((await reduce(spec,flaky)).code,'NOT_REPEATABLE');
+  await assert.rejects(reduce(spec,run,2,()=>true),/CANCELLED/);
+  await assert.rejects(reduce(spec,run,33),/2 to 32/);
+});
+
+test('MCP cancellation reaches only the active reduction', async () => {
+  const {createHandler} = await import('../src/mcp.mjs');
+  let signal;
+  const handler = createHandler(() => {}, {call: async (name, args, tell, abort) => {
+    signal = abort;
+    await new Promise(resolve => signal.addEventListener('abort', resolve));
+    return {};
+  }});
+  const pending = handler({jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'reduce_journey'}});
+  const cancel = requestId => handler({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId}});
+  await cancel(8);
+  assert.equal(signal.aborted,false);
+  await cancel(7);
+  assert.equal(signal.aborted,true);
+  await pending;
+});
+
 test('scan finds every planted time bug, and nothing certain in careful code', () => {
   const found = (d) => scan(d).found.map((f) => `${f.level} ${f.id} ${f.where}`);
   assert.deepEqual(found(demo).slice(0, 5), ['bug month-overflow shop.cjs:6', 'bug timer-overflow shop.cjs:11', 'risk long-timer shop.cjs:17', 'risk cron-dst shop.cjs:21', 'ask expiry shop.cjs:4']);
