@@ -85,3 +85,9 @@ test('a clear message when the app never answers', () => {
   const p = spawnSync(process.execPath, [path.join(root, 'bin/day365.mjs'), '--', process.execPath, '-e', 'process.exit(3)'], { encoding: 'utf8', cwd: apps });
   assert.equal(p.status, 2); assert.match(p.stderr, /did not answer on port/);
 });
+
+test('monotonic samples never reverse and async cancellation wins at a shared deadline', async () => {
+  const read = out();
+  await run({ ...base, command: node('precision.cjs'), days: 1, control: false, scenario: keep('/') });
+  assert.deepEqual(JSON.parse(read()), { order: ['first', 'tick', 'promise'], backwards: 0 });
+});

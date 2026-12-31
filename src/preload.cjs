@@ -30,7 +30,13 @@ if (addr) {
   const skew0 = skew;
   let frozen = null; // virtual ms while advancing
   const vnow = () => (frozen !== null ? frozen : R.now() + skew);
-  const jumped = () => vnow() - R.now() - skew0; // how far we have fast-forwarded
+  // Anchor all duration clocks to the same nanosecond counter. Subtracting
+  // Date.now() during a freeze made them run backwards on each ms boundary.
+  let extra = 0n, anchor, wall;
+  const monotonic = () => frozen === null ? R.hrb() + extra
+    : anchor + BigInt(Math.round((frozen - wall) * 1e6));
+  const origin = R.hrb(), perf = R.perf(), uptime = R.uptime();
+  const elapsed = () => Number(monotonic() - origin) / 1e6;
   // Ring buffer of [real ms, skew from then on], to map file times to virtual time. Lives outside the JS
   // heap so the simulator does not show up in the app's own memory numbers.
   const SEG = 1 << 18, segT = new Float64Array(SEG), segS = new Float64Array(SEG); let segN = 0;
@@ -47,17 +53,17 @@ if (addr) {
   Object.defineProperty(VDate, Symbol.hasInstance, { value: (x) => x instanceof R.Date });
   globalThis.Date = DateProxy;
 
-  performance.now = () => R.perf() + jumped();
-  process.uptime = () => R.uptime() + jumped() / 1000;
+  performance.now = () => perf + elapsed();
+  process.uptime = () => uptime + elapsed() / 1000;
   const hrtime = (prev) => {
-    const t = R.hrb() + BigInt(Math.round(jumped() * 1e6));
+    const t = monotonic();
     const s = Number(t / 1000000000n), n = Number(t % 1000000000n);
     if (!prev) return [s, n];
     let ds = s - prev[0], dn = n - prev[1];
     if (dn < 0) { ds--; dn += 1e9; }
     return [ds, dn];
   };
-  hrtime.bigint = () => R.hrb() + BigInt(Math.round(jumped() * 1e6));
+  hrtime.bigint = monotonic;
   process.hrtime = hrtime;
 
   // ---- control channel ----
@@ -362,7 +368,8 @@ if (addr) {
     }
   }
   async function advance(to) {
-    frozen = vnow(); if (wake) { R.clearTimeout(wake); wake = null; wakeAt = Infinity; }
+    anchor = monotonic();
+    wall = frozen = vnow(); if (wake) { R.clearTimeout(wake); wake = null; wakeAt = Infinity; }
     let fired = 0;
     await settle();
     for (;;) {
@@ -376,12 +383,23 @@ if (addr) {
       const now = frozen; let x;
       while ((x = peek()) && x.at <= now) {
         pop(); fired++;
-        try { fire(x); } catch (e) { process.emit('uncaughtException', e) || R.setImmediate(() => { throw e; }); }
+        // Run tied callbacks outside this async continuation. Node drains
+        // nextTicks and nested promise jobs before the next timer is chosen.
+        const invoke = () => {
+          if (x.stamp !== x.t._stamp) return;
+          try { fire(x); } catch (e) { process.emit('uncaughtException', e) || R.setImmediate(() => { throw e; }); }
+        };
+        if (peek()?.at <= now) await new Promise(resolve => process.nextTick(() => {
+          invoke();
+          R.setImmediate(resolve);
+        }));
+        else invoke();
       }
       await settle();
     }
     frozen = Math.max(frozen, to);
     if (databases.length) await tellDatabases();
+    extra = monotonic() - R.hrb();
     skew = frozen - R.now(); seg(R.now(), skew); frozen = null; Object.assign(process.env, clockEnv());
     schedule();
     return fired;
