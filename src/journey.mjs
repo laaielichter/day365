@@ -1,3 +1,4 @@
+import { checkpoint, restore } from './checkpoint.mjs';
 import { createHash } from 'node:crypto';
 import { moment, show } from './clock.mjs';
 import { planSteps, runSteps, steps } from './steps.mjs';
@@ -35,14 +36,17 @@ export function planJourney(spec) {
   return { plans, writes, requests: plans.reduce((n, p) => n + p.schedule.filter(s => s.method).length, 0) };
 }
 
-export async function runJourney(options, spec, makeSession, progress) {
+export async function runJourney(options, spec, makeSession, progress, { resume, maxZones = 8 } = {}) {
   // Validate every zone before starting an app or issuing a write.
-  const { plans } = planJourney(spec), results = [];
+  if (!Number.isInteger(maxZones) || maxZones < 1 || maxZones > 8) throw new Error('INVALID_ZONE_LIMIT');
+  const { plans } = planJourney(spec);
   // Bind even hidden inputs (queries, credentials, expectations) to coverage.
   // Keep the worktree path out so a fix can run in a separate checkout.
   const { cwd, tz: ignored, ...settings } = options;
   const fingerprint = createHash('sha256').update(JSON.stringify([spec, plans, settings])).digest('hex');
-  for (const { tz } of plans) {
+  const results = resume === undefined ? [] : restore(resume, fingerprint, spec);
+  const resumedZones = results.map(row => row.tz);
+  for (const { tz } of plans.slice(results.length, results.length + maxZones)) {
     progress(`Starting ${tz}`);
     const app = await launch({ ...options, tz, start: moment(spec.start, 0, tz), days: 3700 });
     try {
@@ -58,6 +62,8 @@ export async function runJourney(options, spec, makeSession, progress) {
     } finally { await app.stop(); }
   }
   const retryZones = results.filter(r => !r.ok).map(r => r.tz);
-  return { schema: 'day365.journey.v1', fingerprint, steps: spec.steps.length,
+  const report = { schema: 'day365.journey.v1', fingerprint, steps: spec.steps.length,
     ok: !retryZones.length, results, retryZones };
+  if (results.length < plans.length) return checkpoint(report, spec.zones);
+  return resumedZones.length ? { ...report, schema:'day365.resumed.v1', resumedZones } : report;
 }

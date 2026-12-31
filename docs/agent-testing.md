@@ -18,3 +18,34 @@ Which decision does the agent have to make? The comparison below covers document
 ## What to measure
 
 Count tool calls and JSON bytes separately from HTTP requests. Compare the same number of simulated samples against the same application state. Include time spent starting the app when measuring end-to-end speed. Check that the workflow still catches missing fields and that a healthy app stays clean.
+
+## Hand off a journey between zones
+
+Run a bounded number of new zones per invocation. Use the same trusted
+app revision, journey, command, runtime, disposable fixtures and explicit
+launch settings in each worktree. Only completed zone reports transfer.
+No process, cookie jar or database is restored.
+
+```sh
+npx day365 journey account.json --max-zones 1 -- node server.js > part.json
+# Continue only if the previous exit status was 3.
+npx day365 journey account.json --resume part.json -- node server.js > final.json
+```
+
+With MCP, pass `max_zones` to `run_journey`. Save the **structuredContent**
+object unchanged when `code` is `CHECKPOINT`. Pass its file path in
+`resume`, relative to the app folder. To limit the next batch too, pass
+`max_zones` again. The default runs all remaining zones.
+
+A partial result has `ok: false`, CLI exit 3 and `pendingZones`.
+The last batch includes `resumedZones` and all prior failures. Exit 0 means
+all zones passed, 1 means checks failed and 2 means invalid input or setup.
+Use separate files so shell redirection cannot truncate the input.
+
+The checksum catches accidental edits. It cannot authenticate evidence or
+verify app contents, environment variables inherited by the process, or
+external state. Keep files private and use only trusted checkpoints up to
+1 MiB. A changed input fingerprint, malformed data or broken checksum stops
+the run before launch. A crash during a batch can require repeating that
+batch. Only use disposable data and authorized writes. To verify a fix
+rerun every zone from scratch. Comparison rejects partial and resumed reports.
