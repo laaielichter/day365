@@ -118,6 +118,33 @@ test('every file names the same version', () => {
   assert.ok(s.description.length <= 100);
 });
 
+test('source-guided journeys are deterministic, read-only and contract-aware', async t => {
+  const {planJourney} = await import('../src/journey.mjs');
+  const dir = folder({'rules.js':"cron.schedule('30 2 * * *', run);\nconst ttl = 10;\nthrow Error('must never run');"});
+  const args = {dir,probe:'/session',seed:42};
+  const a = scan(dir,args).discovery;
+  assert.equal(a.scenarios.length,4);
+  assert.equal(a.skipped[0].edge,'expiry');
+  assert.deepEqual(scan(dir,args).discovery,a);
+  assert.notDeepEqual(scan(dir,{...args,seed:43}).discovery.scenarios,a.scenarios);
+  for (const {journey,requests} of a.scenarios) {
+    assert.equal(planJourney(journey).requests,requests);
+    assert.equal(journey.zones[1],'UTC');
+    assert.ok(journey.steps.every(s => s.by || (s.path === '/session' && !s.method)));
+  }
+  assert.throws(()=>scan(dir,{...args,probe:'//host'}),/local/);
+  assert.throws(()=>scan(dir,{...args,seed:-1}),/seed/);
+  assert.throws(()=>scan(dir,{...args,ttl_minutes:1}),/ttl/);
+  assert.deepEqual(scan(folder({'a.js':'const x = 1;'}),args).discovery.scenarios,[]);
+  const c = client(t);
+  const out = (await c.call('scan',{...args,ttl_minutes:60})).structuredContent.discovery;
+  const expiry = out.scenarios.find(s=>s.edge === 'expiry');
+  assert.deepEqual(expiry.journey.steps.filter(s=>s.by),[{by:'59m'},{by:'2m'}]);
+  const cli = spawnSync(process.execPath,[bin,'scan',dir,'--probe','/session','--ttl-minutes','60','--seed','42'],{encoding:'utf8'});
+  assert.deepEqual(JSON.parse(cli.stdout).discovery,out);
+  await c.end();
+});
+
 test('matrix plans real local transitions, including half hours and absent cases', () => {
   const r = spawnSync(process.execPath, [bin, 'matrix', '--plan', '--year', '2027', '--tz', 'Australia/Lord_Howe', '--tz', 'UTC'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);

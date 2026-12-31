@@ -9,6 +9,8 @@ Tests prove that an app works now. Day365 gives the app its own clock, so you ca
 
 Use the MCP tools (`scan`, `plan_journey`, `run_journey`, `compare_reports`, `plan_matrix`, `run_matrix`, `open_app`, `run_steps`, `watch_field`, `travel`, `request`, `logs`, `close_app`, `run_year`, `wait`) if you have them. Otherwise use the shell commands below: they do the same and answer in JSON.
 
+For reviewable GET journeys, supply a known `probe` and sampling `seed` to `scan`. Supply `ttl_minutes` only from a documented lifetime. Verify route relevance, review source locations locally and add contract assertions before replay.
+
 ## Steps
 
 1. **Scan.** `npx day365 scan --json`. `bug` is wrong, `risk` goes wrong on some days, `ask` is a promise about time that you must check. The answer also has a command to start the app.

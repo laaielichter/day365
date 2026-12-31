@@ -145,6 +145,8 @@ These short checks are stateless and skip scenario files. Use live travel for lo
 
 ## For coding agents
 
+[Generate reviewable journeys from a scan](docs/discovery.md) with `day365 scan . --probe /account --seed 42 --json`. Supply the route and review each suggested check.
+
 An agent tests what works now and calls it done. Day365 gives it a clock it can turn:
 
 1. **Scan.** Lists every line that depends on time, with what goes wrong and when.
