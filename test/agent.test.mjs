@@ -96,7 +96,7 @@ test('reduce verifies a single jump and retains split jumps when callbacks depen
   assert.throws(()=>materialize(spec,{...joined.recipe,keep:[{step:2,through:5,minutes:5}]}),/INVALID_RANGE/);
 });
 
-test('MCP cancellation reaches only the active reduction', async () => {
+for (const name of ['reduce_journey','contrast_journey']) test('MCP cancellation reaches only the active ' + name, async () => {
   const {createHandler} = await import('../src/mcp.mjs');
   let signal;
   const handler = createHandler(() => {}, {call: async (name, args, tell, abort) => {
@@ -104,7 +104,7 @@ test('MCP cancellation reaches only the active reduction', async () => {
     await new Promise(resolve => signal.addEventListener('abort', resolve));
     return {};
   }});
-  const pending = handler({jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'reduce_journey'}});
+  const pending = handler({jsonrpc:'2.0',id:7,method:'tools/call',params:{name}});
   const cancel = requestId => handler({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId}});
   await cancel(8);
   assert.equal(signal.aborted,false);
@@ -179,6 +179,59 @@ test('open, travel, request and close from a shell, with cookies on simulated ti
   assert.match(day365('travel', '1d'), /has stopped/);
   assert.ok(day365('logs', 'boom').log.length); assert.ok(day365('close').closed);
   assert.match(day365('logs'), /No app is open/);
+});
+
+test('contrast isolates a repeated assertion failure and keeps ordinary cache expiry informational', { timeout:120000 }, async t => {
+  const cmd = [bin,'contrast','contrast.json','--',process.execPath,'contrast.cjs'];
+  const bad = spawnSync(process.execPath,cmd,{cwd:demo,encoding:'utf8',timeout:60000});
+  assert.equal(bad.status,1,bad.stderr);
+  const proof = JSON.parse(bad.stdout);
+  assert.equal(proof.code,'REGRESSION');
+  assert.equal(proof.firstDifference,3);
+  assert.deepEqual(proof.changes[0].fields,['/cached','/id']);
+  assert.deepEqual(proof.evidence.map(r=>r.trace[2].field),[undefined,'/id','/id',undefined]);
+  assert.ok(!bad.stdout.includes('synthetic'));
+
+  const experiment = JSON.parse(fs.readFileSync(path.join(demo,'contrast.json')));
+  const c = client(t);
+  const preview = (await c.call('contrast_journey',{experiment})).structuredContent;
+  assert.equal(preview.requests,8);
+  assert.deepEqual(preview.order,['A','B','B','A']);
+  assert.match(preview.schedule[2].B,/03:31:00\+02:00/);
+  const args = {experiment,cwd:demo,command:[process.execPath,'contrast.cjs','--fixed'],wait_seconds:0};
+  const task = (await c.call('contrast_journey',args)).structuredContent;
+  const fixed = (await c.call('wait',{id:task.id,wait_seconds:100})).structuredContent;
+  assert.equal(fixed.code,'DIFFERENCE');
+  assert.equal(fixed.ok,true);
+  assert.deepEqual(fixed.stableInControl,['/cached','/id']);
+  assert.deepEqual(fixed.changes[0].fields,['/cached']);
+  await c.end();
+});
+
+test('contrast rejects confounded trials and invalid interventions', async () => {
+  const {planContrast,classify,contrast} = await import('../src/contrast.mjs');
+  const spec = JSON.parse(fs.readFileSync(path.join(demo,'contrast.json')));
+  for (const patch of [{jump:1},{alternative:'59m'},{alternative:'1mo'},{fields:['/x','/x']},
+    {alternative:'371d'},{journey:{...spec.journey,zones:['UTC','Asia/Tokyo']}}])
+    assert.throws(()=>planContrast({...spec,...patch}));
+  await assert.rejects(contrast({},spec,null,null,()=>true),/CONTRAST_CANCELLED/);
+  const plan = planContrast(spec);
+  const evaluate = alter => {
+    const runs = plan.order.map(arm=>({arm,limited:false,trace:plan.schedule.map(row=>({
+      step:row.step,now:row[arm],...(row.observed ? {status:200,values:[false,1]} : {}),
+    }))}));
+    for (const [i,r] of runs.entries()) alter(r.trace,r,i);
+    return classify(plan,runs).code;
+  };
+  assert.equal(evaluate(()=>{}),'SAME');
+  assert.equal(evaluate((t,r,i)=>{if (!i) t[2].values[1]++;}),'UNSTABLE');
+  assert.equal(evaluate((t,r)=>{if (r.arm==='B') t[0].values[1]++;}),'PREFIX_MISMATCH');
+  assert.equal(evaluate(t=>{t[0].values[0]=undefined;}),'MISSING_BASELINE');
+  assert.equal(evaluate(t=>{t[2].values[0]=undefined;}),'MISSING_FIELD');
+  assert.equal(evaluate(t=>{t[2].now=plan.schedule[2].A;}),'OVERLAPPING_WINDOWS');
+  assert.equal(evaluate((t,r)=>{r.limited=true;}),'INCOMPLETE_CLOCK');
+  assert.equal(evaluate(t=>{t[2].error='failed';}),'CONTROL_FAILED');
+  assert.equal(evaluate((t,r)=>{if (r.arm==='B') t.splice(1,2,{step:2,error:'stopped'});}),'INCOMPLETE_RUN');
 });
 
 test('an app started by a shell is stopped too', { skip: process.platform === 'win32', timeout: 60000 }, async () => {

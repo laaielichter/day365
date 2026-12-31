@@ -1,0 +1,14 @@
+{
+  "journey": {
+    "start": "2028-03-26T01:30",
+    "zones": ["Europe/Amsterdam"],
+    "steps": [
+      {"path": "/account", "stable": ["/id"]},
+      {"by": "59m"},
+      {"path": "/account", "stable": ["/id"]}
+    ]
+  },
+  "jump": 2,
+  "alternative": "61m",
+  "fields": ["/cached", "/id"]
+}

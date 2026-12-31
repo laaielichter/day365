@@ -8,19 +8,19 @@ export const INSTRUCTIONS = 'Day365 runs a Node or Python app on a clock that yo
 
 export function createHandler(send, box = new Toolbox()) {
   const serverInfo = { name: 'day365', title: 'Day365', version: JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version };
-  const reductions = new Map();
+  const cancellable = new Map();
   const call = async (params, id) => {
-    const controller = params?.name === 'reduce_journey' ? new AbortController() : undefined;
-    if (controller) reductions.set(id, controller);
+    const controller = ['reduce_journey', 'contrast_journey'].includes(params?.name) ? new AbortController() : undefined;
+    if (controller) cancellable.set(id, controller);
     const token = params?._meta?.progressToken; let n = 0;
     const tell = token === undefined ? undefined : (message) => send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ++n, message } });
     try { const out = await box.call(params?.name, params?.arguments ?? {}, tell, controller?.signal); return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out }; } catch (e) { return { isError: true, content: [{ type: 'text', text: e.message }] }; }
-    finally { if (controller) reductions.delete(id); }
+    finally { if (controller) cancellable.delete(id); }
   };
   return async (m) => {
     if (!m || typeof m !== 'object' || Array.isArray(m) || m.jsonrpc !== '2.0') return send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
     const { id, method, params } = m;
-    if (id === undefined && method === 'notifications/cancelled') reductions.get(params?.requestId)?.abort();
+    if (id === undefined && method === 'notifications/cancelled') cancellable.get(params?.requestId)?.abort();
     if (id === undefined || typeof method !== 'string') return;
     const ok = (result) => send({ jsonrpc: '2.0', id, result }), no = (code, message, data) => send({ jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } });
     const version = params?._meta?.[`${META}protocolVersion`] ?? (method === 'server/discover' ? MODERN[0] : undefined);

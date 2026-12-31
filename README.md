@@ -117,6 +117,12 @@ npx day365 close
 
 In a local Node example with a stable flag and a 1,024-character filler field, 25 GETs and 24 jumps took 49 separate tool calls and 32,245 bytes of JSON results. The same schedule took one `run_steps` call (2,112 bytes) or one `watch_field` call (84 bytes). These counts exclude opening, closing and MCP framing. All three send 25 GETs. Slow calls may also need `wait`.
 
+## Does cache expiry lose data?
+
+[Compare two elapsed times](docs/controlled-time.md) in four fresh copies of
+a trusted test app. The demo checks a stable account ID at 59 and 61 minutes.
+It distinguishes expected cache expiry from a repeated failed check.
+
 ## Test a calendar boundary in three requests
 
 Does a paid account lose access at midnight even though the API still says HTTP 200? Preview the dates without starting your app, then check a field that should stay the same.
