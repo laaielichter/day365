@@ -75,9 +75,20 @@ test('Python matrix sees the same local date through both clock changes', { skip
 test('Python journey checks multiple fields across the spring clock change', { skip: skip || process.platform === 'win32' }, async () => {
   const { Toolbox } = await import('../src/tools.mjs');
   const box = new Toolbox();
-  const day = { path: '/', expect: { '/today': '2028-03-26', '/same': true }, stable: ['/today'] };
+  const day = { path: '/', expect: { '/today': '2028-03-26', '/datetimeToday':'2028-03-26', '/subclassToday':'2028-03-26', '/subclassPreserved':true, '/same': true }, stable: ['/today'] };
   const out = await box.call('run_journey', { cwd: apps, command: [python, 'healthy.py'],
     journey: { start: '2028-03-26T01:30', zones: [base.tz], steps: [day, { by: '1h' }, day] } });
   assert.equal(out.ok, true, JSON.stringify(out));
   assert.match(out.results[0].now, /T03:30:..\+02:00/);
+});
+
+test('Python date.today agrees with datetime and subclasses across leap midnight', {skip:skip || process.platform === 'win32'}, async () => {
+  const { Toolbox } = await import('../src/tools.mjs');
+  const read = date => ({path:'/', expect:{'/today':date,'/datetimeToday':date,
+    '/subclassToday':date,'/subclassPreserved':true}});
+  const out = await new Toolbox().call('run_journey', { cwd:apps, command:[python,'healthy.py'],
+    journey:{ start:'2028-02-28T23:30', zones:['Asia/Kathmandu'], steps:[
+      read('2028-02-28'),{by:'1h'},read('2028-02-29')
+    ] } });
+  assert.equal(out.ok,true,JSON.stringify(out));
 });
