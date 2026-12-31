@@ -38,9 +38,11 @@ Use `plan_journey` with a `journey` object containing a fixed ISO `start`, a lis
 
 Check several fields in one GET with `"expect":{"/active":true,"/plan":"paid"}`. Add `"stable":["/id"]` to both GETs on either side of a jump to catch identity changes. Each zone gets a fresh session. Diagnose the first failing step per zone, then put `retryZones` into `zones` for a focused rerun. Rerun all zones before declaring success. Never commit credentials or tokens.
 
+Use `clock` for current epoch millisecond readings with an explicit tolerance. Use `delta` for bounded counter changes on repeated GETs. Establish the bounds from the app contract. Inspect planned write indices and offset changes. Keep the original JSON and full zone list for comparison. Traces record step times and statuses only.
+
 ## Verify a fix against a baseline
 
-Pin the start, zone, probes and scenario. Save a full JSON report from the original app before changing code. Use `baseline` on `run_year` or `run_matrix` to get only changes, or `compare_reports` with `before` and `after` file paths. From a shell use `npx day365 diff before.json after.json`. Check `comparable` first. Report new, earlier and escalated findings. A passing comparison can still have `currentOk: false`. Never declare unverified findings fixed or blindly overwrite the reference.
+Pin the start, zone, probes and scenario. Save a full JSON report from the original app before changing code. Use `baseline` on `run_year`, `run_journey` or `run_matrix` to get only changes, or `compare_reports` with `before` and `after` file paths. From a shell use `npx day365 diff before.json after.json`. Check `comparable` first. Report new, earlier and escalated findings. A passing comparison can still have `currentOk: false`. Never declare unverified findings fixed or blindly overwrite the reference.
 
 ## Keep tool output small
 

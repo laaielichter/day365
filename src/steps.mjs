@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
-import { after, moment, show } from './clock.mjs';
+import { after, moment, show, offset } from './clock.mjs';
 import { read, validPointer } from './pointer.mjs';
 
 const path = { type: 'string', pattern: '^/(?!/)', description: 'Local path on the open app.' };
@@ -11,6 +11,11 @@ const properties = {
   status: { type: 'integer', minimum: 100, maximum: 599, description: 'Expected status. Default any 2xx.' },
   expect: { type: 'object', additionalProperties: true, description: 'JSON pointers mapped to expected values, all checked on one response.' },
   stable: { type: 'array', items: { type: 'string' }, description: 'Compare each JSON pointer with its first stable check on this GET path in this sequence.' },
+  delta: { type: 'object', minProperties: 1, maxProperties: 32, description: 'Numeric change since the preceding delta check on this GET path and pointer. First sample establishes the baseline.',
+    additionalProperties: { type: 'object', minProperties: 1, additionalProperties: false,
+      properties: { min: { type: 'number' }, max: { type: 'number' } } } },
+  clock: { type: 'object', minProperties: 1, maxProperties: 32, description: 'Epoch millisecond fields mapped to maximum skew in ms from the simulated request window.',
+    additionalProperties: { type: 'integer', minimum: 0 } },
   equals: { description: 'Expected JSON value at field, including false or null.' },
 };
 export const steps = { type: 'array', minItems: 1, maxItems: 64, items: { oneOf: [
@@ -35,6 +40,21 @@ function validateRequest(a) {
     if (!Array.isArray(a.stable) || !a.stable.length || !a.stable.every(validPointer) || a.body !== undefined || (a.method ?? 'GET').toUpperCase() !== 'GET')
       throw new Error('stable needs a list of JSON pointers on a GET without a body');
   }
+  for (const kind of ['clock', 'delta']) {
+    const rules = a[kind];
+    if (rules === undefined) continue;
+    if (!rules || typeof rules !== 'object' || Array.isArray(rules) ||
+        !Object.keys(rules).length || Object.keys(rules).length > 32 || !Object.keys(rules).every(validPointer))
+      throw new Error(`${kind} needs 1 to 32 JSON pointers`);
+    for (const rule of Object.values(rules)) {
+      if (kind === 'clock') {
+        if (!Number.isSafeInteger(rule) || rule < 0) throw new Error('clock requires a nonnegative millisecond tolerance');
+      } else if (a.body !== undefined || (a.method ?? 'GET').toUpperCase() !== 'GET' ||
+          !rule || typeof rule !== 'object' || Array.isArray(rule) || !Object.keys(rule).length ||
+          Object.entries(rule).some(([k,v]) => !['min','max'].includes(k) || !Number.isFinite(v)) || rule.min > rule.max)
+        throw new Error('delta requires min or max on a GET without a body');
+    }
+  }
   if (a.headers !== undefined) {
     if (!a.headers || typeof a.headers !== 'object' || Array.isArray(a.headers)) throw new Error('Invalid headers');
     for (const [k,v] of Object.entries(a.headers)) {
@@ -46,15 +66,16 @@ function validateRequest(a) {
 
 async function sample(s, a, saved) {
   if (s.app.exited) throw new Error('The app has stopped.');
-  const now = s.clock().now;
+  const start = s.app.now(), now = s.clock().now;
   const method = a.method ?? (a.body === undefined ? 'GET' : 'POST');
   const r = await s.app.request(method.toUpperCase(), a.path, { body: a.body, headers: { ...s.cookies(), ...a.headers } });
-  s.jar.store(r.headers, s.app.now());
+  const end = s.app.now();
+  s.jar.store(r.headers, end);
   s.mark();
   const result = { now, status: r.status };
   if (a.status === undefined ? r.status < 200 || r.status >= 300 : r.status !== a.status)
     result.error = r.error || `Expected ${a.status ?? '2xx'}`;
-  else if (a.field || a.expect || a.stable) {
+  else if (a.field || a.expect || a.stable || a.delta || a.clock) {
     const json = r.json;
     const checks = Object.entries(a.expect ?? {});
     if (a.field) checks.unshift([a.field, a.equals]);
@@ -75,6 +96,20 @@ async function sample(s, a, saved) {
       }
       if (!saved.has(key)) saved.set(key, actual);
     }
+    for (const [pointer, tolerance] of Object.entries(a.clock ?? {})) {
+      const ms = read(json, pointer);
+      if (!Number.isSafeInteger(ms) || ms < start - tolerance || ms > end + tolerance)
+        return { result: { ...result, field: pointer, error: 'Clock outside request window', code: 'CLOCK_SKEW' } };
+    }
+    for (const [pointer, { min, max }] of Object.entries(a.delta ?? {})) {
+      const key = JSON.stringify(['delta', a.path, pointer]), value = read(json, pointer);
+      if (!Number.isFinite(value))
+        return { result: { ...result, field: pointer, error: 'Expected finite number', code: 'DELTA_TYPE' } };
+      const change = value - saved.get(key);
+      if (saved.has(key) && (change < min || change > max))
+        return { result: { ...result, field: pointer, error: 'Change outside bounds', code: 'DELTA_RANGE' } };
+      saved.set(key, value);
+    }
     return { result, value: a.field ? read(json, a.field) : undefined };
   }
   return { result };
@@ -93,16 +128,23 @@ export function planSteps(steps, at, tz) {
         const key = JSON.stringify([a.path, pointer]);
         uses.set(key, (uses.get(key) ?? 0) + 1);
       }
-      schedule.push({ now: show(at, tz), method: (a.method ?? (a.body === undefined ? 'GET' : 'POST')).toUpperCase(), path: a.path.split('?')[0] });
+      for (const pointer of Object.keys(a.delta ?? {})) {
+        const key = JSON.stringify(['delta', a.path, pointer]);
+        uses.set(key, (uses.get(key) ?? 0) + 1);
+      }
+      schedule.push({ now: show(at, tz, true), method: (a.method ?? (a.body === undefined ? 'GET' : 'POST')).toUpperCase(), path: a.path.split('?')[0] });
     } else {
       if (Object.keys(a).length !== 1 || typeof (a.to ?? a.by) !== 'string') throw new Error('Use path, by or to per step');
       const end = a.to !== undefined ? moment(a.to, at, tz) : after(at, a.by, tz);
       if (!(end > at && end - at <= 3700 * 864e5)) throw new Error('Travel must advance by at most ten years');
+      if (!Number.isSafeInteger(end)) throw new Error('Use whole milliseconds');
+      const elapsedMs = end - at;
+      const offsetChangeMinutes = offset(end, tz) - offset(at, tz);
       at = end;
-      schedule.push({ now: show(at, tz), travel: true });
+      schedule.push({ now: show(at, tz, true), travel: true, elapsedMs, offsetChangeMinutes });
     }
   }
-  if ([...uses.values()].includes(1)) throw new Error('Repeat each stable pointer on at least two GET steps with the same path');
+  if ([...uses.values()].includes(1)) throw new Error('Repeat each stable or delta pointer on at least two GET steps with the same path');
   return schedule;
 }
 

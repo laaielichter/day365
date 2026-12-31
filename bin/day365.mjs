@@ -20,7 +20,7 @@ const help = `day365: fast-forward your Node or Python app through a year and se
   day365 journey --demo               replay the built-in leap day example
   day365 journey test.json --plan      preview steps and local dates
   day365 journey test.json -- node server.js
-  day365 diff before.json after.json   compare saved years or matrices
+  day365 diff before.json after.json   compare saved years, journeys or matrices
   day365 mcp          MCP server for coding agents
 
 Travel with one app that stays open. Every command answers in JSON:
@@ -53,7 +53,7 @@ Options:
   --allow-net <host>  let the app reach this host (default: only this machine)
   --no-control        skip the control run
   --in-place          use the real folder instead of a copy. Changes your data.
-  --baseline <file>   compare a year or matrix with a saved JSON report
+  --baseline <file>   compare a year, journey or matrix with a saved JSON report
   --json              machine-readable output for agents
   --verbose           show the app's own output
 
@@ -160,7 +160,7 @@ if (own[0] === 'demo') {
 }
 for (let i = 0; i < own.length; i++) {
   const a = own[i], v = () => own[++i] ?? fail(`${a} needs a value`);
-  if (journeyMode && !['--plan','--env','--port','--ready','--allow-net','--json','--help','-h'].includes(a) && !/^--(postgres|mysql)(=.+)?$/.test(a)) fail(`journey does not support ${a}`);
+  if (journeyMode && !['--plan','--baseline','--env','--port','--ready','--allow-net','--json','--help','-h'].includes(a) && !/^--(postgres|mysql)(=.+)?$/.test(a)) fail(`journey does not support ${a}`);
   if ((testing || journeyMode) && a === '--plan') preview = true;
   else if (testing && a === '--year') spec.year = Number(v());
   else if (testing && a === '--case') (spec.cases ??= []).push(v());
@@ -181,7 +181,7 @@ for (let i = 0; i < own.length; i++) {
   else if (a === '--no-control') o.control = false;
   else if (a === '--in-place') o.inPlace = true;
   else if (a === '--baseline') {
-    if (opening) fail('Use --baseline with a year or matrix');
+    if (opening) fail('Use --baseline with a year, journey or matrix');
     try { baseline = loadReport(v()); } catch (e) { fail(e.message); }
     json = true;
   }
@@ -194,9 +194,12 @@ if (journeyMode) {
   if (!preview && !command.length) fail('journey needs --plan or an app command after --');
   const box = new Toolbox({ patience: 86400 });
   try {
+    if (preview && baseline) fail('--baseline needs a run');
+    if (baseline && baseline.schema !== 'day365.journey.v1') fail('Expected a journey baseline');
     const args = { journey, command, cwd: o.cwd, env: o.env, allow_net: o.allowNet, port: o.port, ready: o.ready, postgres: o.postgres, mysql: o.mysql };
     let out = preview ? await box.call('plan_journey', { journey }) : await box.call('run_journey', args);
     while (out.running) out = await box.call('wait', { id: out.id });
+    if (baseline) await comparison(baseline, out);
     await new Promise(resolve => process.stdout.write(JSON.stringify(out, null, 2) + '\n', resolve));
     process.exit(out.ok === false ? 1 : 0);
   } catch (e) { fail(e.message); }

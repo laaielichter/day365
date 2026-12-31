@@ -13,13 +13,13 @@ function fromLocal(wall, tz) {
   const guess = wall - offset(wall, tz) * 6e4;
   return wall - offset(guess, tz) * 6e4;
 }
-export function show(ms, tz) {
+export function show(ms, tz, precise = false) {
   const o = offset(ms, tz), a = Math.abs(o), two = (n) => String(Math.trunc(n)).padStart(2, '0');
-  return `${new Date(Math.floor(ms / 1000) * 1000 + o * 6e4).toISOString().slice(0, 19)}${o < 0 ? '-' : '+'}${two(a / 60)}:${two(a % 60)}`;
+  return `${new Date(ms + o * 6e4).toISOString().slice(0, precise && ms % 1000 ? 23 : 19)}${o < 0 ? '-' : '+'}${two(a / 60)}:${two(a % 60)}`;
 }
 const months = (ms, n, tz) => { // 31 January plus a month is the last day of February
   const [y, m, d, ...t] = parts(ms, tz), last = new Date(Date.UTC(y, m + n + 1, 0)).getUTCDate();
-  return fromLocal(Date.UTC(y, m + n, Math.min(d, last), ...t), tz);
+  return fromLocal(Date.UTC(y, m + n, Math.min(d, last), ...t, new Date(ms).getUTCMilliseconds()), tz);
 };
 const midnight = (y, m, d, tz) => fromLocal(Date.UTC(y, m, d), tz);
 
@@ -52,5 +52,9 @@ export function moment(to, now, tz) {
   const m = /^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d(?::\d\d)?(?:\.\d+)?)(Z|[+-]\d\d:?\d\d)?)?$/i.exec(text);
   const t = m ? (m[3] ? Date.parse(text.replace(' ', 'T')) : fromLocal(Date.parse(`${m[1]}T${m[2] ?? '00:00'}Z`), tz)) : NaN;
   if (Number.isNaN(t)) throw new Error(`"${to}" is not a moment. Use a date such as 2027-03-28 or 2027-03-28T01:30, or one of: ${Object.keys(MOMENTS).join(', ')}.`);
+  const wall = Date.parse(`${m[1]}T${m[2] ?? '00:00'}Z`);
+  if (new Date(wall).toISOString().slice(0, 10) !== m[1] ||
+      (!m[3] && t + offset(t, tz) * 60000 !== wall))
+    throw new Error(`Time does not exist in ${tz}. Check the date or specify a UTC offset.`);
   return t;
 }

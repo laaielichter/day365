@@ -277,3 +277,64 @@ test('journey rejects invalid schedules before any app starts', async () => {
   assert.throws(() => planJourney({ ...spec, steps: [{ path: '/', expect: { broken: true } }] }), /pointers/);
   assert.throws(() => planJourney({ ...spec, command: ['node'] }), /only/);
 });
+
+test('journey plans preserve ms, reject missing wall times and expose offset changes', async () => {
+  const { planJourney } = await import('../src/journey.mjs');
+  const plan = to => planJourney({ start:'2028-01-31T12:00:00.789', zones:['Europe/Amsterdam'],
+    steps:[{path:'/login',method:'POST'}, {by:'1mo'}, {to}] });
+  assert.throws(() => plan('2029-02-29'), /does not exist/);
+  assert.throws(() => plan('2028-03-26T02:30'), /does not exist/);
+  const p = plan('2028-03-26T03:30');
+  assert.deepEqual(p.writes, [1]);
+  assert.equal(p.plans[0].schedule[1].now, '2028-02-29T12:00:00.789+01:00');
+  assert.equal(p.plans[0].schedule[2].offsetChangeMinutes, 60);
+});
+
+test('journey evidence gates changed coverage, early stops and fixes across worktrees', async t => {
+  const c = client(t);
+  const app = (skew, increment) => folder({'app.cjs': `
+    let n=0;
+    require('node:http').createServer((q,r)=>r.end(JSON.stringify({
+      clock:Date.now()+${skew}, count:n+=${increment}
+    }))).listen(process.env.PORT)`});
+  const check = {path:'/status?synthetic=hidden', clock:{'/clock':5000}, delta:{'/count':{min:1,max:1}}};
+  const journey = {start:'2028-02-28', zones:['UTC'], steps:[check,{by:'1d'},check]};
+  const run = async (cwd, extra={}) => (await c.call('run_journey',
+    {cwd, journey, command:[process.execPath,'app.cjs'], ...extra})).structuredContent;
+  const bad = await run(app(0,2)), goodDir = app(0,1), good = await run(goodDir);
+  const skew = await run(app(-86400000,1));
+  assert.equal(bad.results[0].failure.code,'DELTA_RANGE');
+  assert.equal(skew.results[0].failure.code,'CLOCK_SKEW');
+  assert.equal(good.ok,true);
+  assert.doesNotMatch(JSON.stringify(bad),/hidden/);
+  const {compare} = await import('../src/compare.mjs');
+  assert.equal(compare(bad,good).gone.length,1);
+  assert.equal(compare(good,bad).added.length,1);
+  assert.equal(compare(bad,skew).unverified.length,1);
+  assert.equal(compare(bad,skew).comparable,false);
+  const changed = await run(goodDir,{journey:{...journey, steps:[check,{by:'2d'},check]}});
+  assert.equal(compare(bad,changed).comparable,false);
+  fs.writeFileSync(path.join(goodDir,'bad.json'),JSON.stringify(bad));
+  assert.equal((await run(goodDir,{baseline:'bad.json'})).gone.length,1);
+  good.results[0].trace.pop();
+  assert.throws(()=>compare(bad,good),/evidence/);
+  await c.end();
+});
+
+test('ledger keeps committed time across a migration, rollback, reopen and DST', {
+  skip: Number(process.versions.node.split('.')[0]) < 22, timeout: 60000,
+}, () => {
+  const result = spawnSync(process.execPath, [bin,'journey','ledger.json','--',process.execPath,'ledger.mjs'],
+    {cwd:demo, encoding:'utf8'});
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.results.map(r => r.completed), [3,3]);
+});
+
+test('reject invalid clock and delta contracts before writes', async () => {
+  const {planJourney} = await import('../src/journey.mjs');
+  const spec = {start:'2028-01-01',zones:['UTC']};
+  for (const invalid of [{clock:{'/at':-1}}, {delta:{'/x':{min:2,max:1}}},
+      {delta:{'/x':{max:2}}}, {delta:{'/x':{minimum:2}}}])
+    assert.throws(() => planJourney({...spec,steps:[{path:'/write',body:{}},{path:'/',...invalid}]}), /clock|delta/);
+});
