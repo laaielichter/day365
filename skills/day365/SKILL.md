@@ -50,6 +50,11 @@ For a changing field, use `watch_field` with `{"path":"/account","field":"/plan/
 
 ## Quick calendar checks
 
+For matrix comparisons inspect `matrixCoverage.after`. Resolve zero-based row,
+probe and field indices against results, checks.paths and checks.fields.
+Rerun missing slots and blocked checks with a working initial GET. Treat
+`unverified` as unresolved even when a different failure explains the gap.
+
 Use `plan_matrix` or `npx day365 matrix --plan --year 2028` to see which boundaries occur. With a disposable database, run `run_matrix` or `npx day365 matrix --year 2028 --tz Europe/Amsterdam --probe /account --stable /plan/active -- node server.js`. Choose a public test path that must stay 2xx and a JSON pointer that must stay equal. Omit the field for status only. Every case starts a fresh copy without login or scenario. Check skipped cases and blocked hosts. Merge a failure’s `retry` into the original MCP arguments to verify a fix. Use live travel for authenticated flows.
 
 ## Starting the app
