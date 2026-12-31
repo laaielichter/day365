@@ -16,7 +16,9 @@ With MCP, pass the same journey and command to `reduce_journey`. Keep the
 returned `recipe` alongside the original file. Pass both `journey` and
 `recipe` to `plan_journey`, then to `run_journey` with the command.
 The recipe uses one-based step indices, zero-based body key omissions and
-optional replacement minutes. Preserve JSON key order. The source digest
+optional replacement minutes. A `through` index combines fixed jumps up to
+and including that step. Requests omitted between the jumps do not run.
+The combined jump must reproduce the same failure on its own. Preserve JSON key order. The source digest
 checks for accidental input drift. Treat the recipe itself as trusted input.
 
 A successful reduction means the same final request failed with the same

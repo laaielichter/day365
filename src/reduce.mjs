@@ -15,12 +15,24 @@ export function materialize(spec, recipe) {
       !Array.isArray(recipe.keep) || !recipe.keep.length || recipe.keep.length > 64)
     throw new Error('RECIPE_MISMATCH');
   let previous = 0;
-  const steps = recipe.keep.map(({ step, minutes, omit }) => {
+  const steps = recipe.keep.map(({ step, through, minutes, omit }) => {
     if (!Number.isInteger(step) || step <= previous || step > spec.steps.length) throw new Error('INVALID_STEP');
     previous = step;
     const a = { ...spec.steps[step - 1] };
+    let available = duration(a.by);
+    if (through !== undefined) {
+      // Only fixed jumps may supply minutes. Omitted requests contribute none.
+      if (!available || !Number.isInteger(through) || through <= step || through > spec.steps.length ||
+          !duration(spec.steps[through - 1].by) || minutes === undefined) throw new Error('INVALID_RANGE');
+      for (const x of spec.steps.slice(step, through)) {
+        if (x.path) continue;
+        if (!duration(x.by)) throw new Error('INVALID_RANGE');
+        available += duration(x.by);
+      }
+      previous = through;
+    }
     if (minutes !== undefined) {
-      if (!Number.isInteger(minutes) || minutes < 1 || minutes > duration(a.by))
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > available)
         throw new Error('INVALID_MINUTES');
       a.by = minutes + 'm';
     }
@@ -76,6 +88,19 @@ export async function reduce(spec, run, budget = 16, cancelled = () => false) {
   const room = () => runs + 1 < budget;
   for (let i = recipe.keep.length - 2; i >= 0 && room(); i--)
     await attempt(recipe.keep.filter((_, n) => n !== i));
+  // Eliminating a GET may leave two jumps together. Combining them can
+  // change scheduling, so always try the combined version in a fresh app.
+  const length = item => item.minutes ?? duration(spec.steps[item.step - 1].by);
+  for (let i = 0; i + 1 < recipe.keep.length && room();) {
+    const pair = recipe.keep.slice(i, i + 2);
+    const [left, right] = pair.map(length);
+    if (left && right) {
+      const keep = recipe.keep.slice();
+      keep.splice(i, 2, { step:pair[0].step, through:pair[1].step, minutes:left + right });
+      if (await attempt(keep)) continue;
+    }
+    i++;
+  }
   for (let i = 0; i < recipe.keep.length && room(); i++) {
     const a = spec.steps[recipe.keep[i].step - 1];
     const replace = patch => attempt(recipe.keep.map((x, n) => n === i ? { ...x, ...patch } : x));
@@ -83,7 +108,7 @@ export async function reduce(spec, run, budget = 16, cancelled = () => false) {
       for (let k = 0; k < Math.min(32, Object.keys(a.body).length) && room(); k++)
         await replace({ omit:[...(recipe.keep[i].omit ?? []), k] });
     }
-    let low = 0, high = duration(a.by);
+    let low = 0, high = length(recipe.keep[i]);
     while (high - low > 1 && room()) {
       const minutes = Math.floor((low + high) / 2);
       if (await replace({ minutes })) high = minutes;

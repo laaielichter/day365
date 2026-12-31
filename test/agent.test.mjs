@@ -78,6 +78,24 @@ test('reducer rejects flaky failures, healthy runs and cancellation', async () =
   await assert.rejects(reduce(spec,run,33),/2 to 32/);
 });
 
+test('reduce verifies a single jump and retains split jumps when callbacks depend on them', async () => {
+  const {reduce,materialize} = await import('../src/reduce.mjs');
+  const spec = {start:'2028-01-01', zones:['UTC'],
+    steps:[{path:'/warmup'},{by:'4m'},{path:'/check'},{by:'2m'},{path:'/session'}]};
+  const run = split => async ({steps}) => {
+    const jumps = steps.filter(x=>x.by).map(x=>parseInt(x.by,10));
+    const failed = jumps.reduce((a,b)=>a+b,0) >= 5 && (!split || jumps.length === 2);
+    return {results:[failed ? {failedStep:steps.length,failure:{status:503,error:'Expected 2xx'}} : {ok:true}]};
+  };
+  const joined = await reduce(spec,run(false));
+  assert.deepEqual(materialize(spec,joined.recipe).steps,[{by:'5m'},{path:'/session'}]);
+  const split = await reduce(spec,run(true));
+  assert.equal(materialize(spec,split.recipe).steps.length,3);
+  assert.throws(()=>materialize(spec,{...joined.recipe,keep:[{step:2,through:4,minutes:7},{step:5}]}),/INVALID_MINUTES/);
+  assert.throws(()=>materialize(spec,{...joined.recipe,keep:[{step:2,through:4,minutes:5},{step:4}]}),/INVALID_STEP/);
+  assert.throws(()=>materialize(spec,{...joined.recipe,keep:[{step:2,through:5,minutes:5}]}),/INVALID_RANGE/);
+});
+
 test('MCP cancellation reaches only the active reduction', async () => {
   const {createHandler} = await import('../src/mcp.mjs');
   let signal;

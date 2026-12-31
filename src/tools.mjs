@@ -53,7 +53,7 @@ const recipe = {
   properties: { schema: { const: 'day365.reduction.v1' }, source: { type:'string', pattern:'^[0-9a-f]{64}$' },
     keep: { type:'array', minItems:1, maxItems:64, items: {
       type:'object', additionalProperties:false, required:['step'], properties: {
-        step:{type:'integer', minimum:1, maximum:64}, minutes:{type:'integer', minimum:1},
+        step:{type:'integer', minimum:1, maximum:64}, through:{type:'integer', minimum:2, maximum:64}, minutes:{type:'integer', minimum:1},
         omit:{type:'array', maxItems:32, items:{type:'integer', minimum:0, maximum:31}}
       }
     } }
