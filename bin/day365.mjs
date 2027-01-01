@@ -12,6 +12,7 @@ const help = `day365: fast-forward your Node or Python app through a year and se
   day365 [options] -- python app.py
   day365 demo         see it work on a small shop with four planted bugs
   day365 init         write a day365.scenario.mjs to fill in
+  day365 scan [dir] --probe /account [--seed 42] [--ttl-minutes 60] --json
   day365 scan [dir]   list what depends on time in the source code
   day365 matrix [--plan] [--year 2028] [--tz UTC] [--case leap-day]
                 [--probe /account] [--stable /plan/active] -- node server.js
@@ -141,9 +142,20 @@ else if (own[0] === 'request') {
   if (!a.by && !a.to) fail('travel needs a length of time or a date, such as: day365 travel 31d');
   await live('travel', a);
 } else if (own[0] === 'scan') {
-  const { scan } = await import('../src/scan.mjs'), dir = own.slice(1).find((x) => !x.startsWith('--')) ?? '.';
-  let r; try { r = scan(dir); } catch (e) { fail(e.message); }
-  if (own.includes('--json')) say(r);
+  const { scan } = await import('../src/scan.mjs');
+  let dir, r;
+  const settings = {};
+  for (let i = 1; i < own.length; i++) {
+    const flag = own[i];
+    if (flag === '--json') continue;
+    if (flag === '--probe') settings.probe = own[++i] ?? fail('Missing path');
+    else if (flag === '--seed') settings.seed = Number(own[++i]);
+    else if (flag === '--ttl-minutes') settings.ttl_minutes = Number(own[++i]);
+    else if (flag.startsWith('--') || dir !== undefined) fail('Unknown scan argument');
+    else dir = flag;
+  }
+  try { r = scan(dir ?? '.', settings); } catch (e) { fail(e.message); }
+  if (own.includes('--json') || r.discovery) say(r);
   else {
     const c = (n, s) => (process.stdout.isTTY ? `\x1b[${n}m${s}\x1b[0m` : s), n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`, mark = { bug: c(31, 'BUG '), risk: c(33, 'RISK'), ask: c(36, 'ASK ') };
     console.log(`\n  Read ${n(r.files, 'file')}: ${n(r.count.bug, 'bug')}, ${n(r.count.risk, 'risk')}, ${n(r.count.ask, 'promise')} about time\n`);

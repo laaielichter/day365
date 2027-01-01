@@ -1,4 +1,5 @@
 // Reads the source and lists what depends on time, so that an agent knows what to test and what to promise.
+import { discover } from './discovery.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -33,7 +34,9 @@ const RULES = [
 ];
 const ORDER = { bug: 0, risk: 1, ask: 2 };
 
-export function scan(dir, { limit = 60 } = {}) {
+export function scan(dir, { limit = 60, probe, seed, ttl_minutes } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error('limit must be 1 to 500');
+  if (probe === undefined && (seed !== undefined || ttl_minutes !== undefined)) throw new Error('Give a probe path');
   const root = path.resolve(dir), found = []; let files = 0, cut = false;
   if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${dir} is not a folder`);
   const walk = (d, depth) => {
@@ -54,7 +57,7 @@ export function scan(dir, { limit = 60 } = {}) {
   walk(root, 0);
   found.sort((a, b) => ORDER[a.level] - ORDER[b.level]);
   const count = { bug: 0, risk: 0, ask: 0 }; for (const f of found) count[f.level]++;
-  return { files, count, found: found.slice(0, limit), ...(found.length > limit ? { more: found.length - limit } : {}), ...(cut ? { note: 'Stopped after 20000 files. Scan a smaller folder.' } : {}), start: guess(root),
+  return { files, count, ...(probe === undefined ? {} : { discovery:discover(found.slice(0, limit), {probe,seed,ttl_minutes}) }), found: found.slice(0, limit), ...(found.length > limit ? { more: found.length - limit } : {}), ...(cut ? { note: 'Stopped after 20000 files. Scan a smaller folder.' } : {}), start: guess(root),
     next: found.length ? 'Read each place. Fix every `bug`. Prove a `risk` by opening the app and travelling to that date. Turn every `promise` that matters into a line in day365.scenario.mjs, then run the year.' : 'Nothing in the source depends on time in a way this scan knows. Libraries still can: run the year.' };
 }
 

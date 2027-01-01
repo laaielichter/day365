@@ -62,7 +62,10 @@ export const TOOLS = [
     properties: { ...MATRIX_START, ...CALENDAR, baseline: BASELINE, probes: strings('GET paths expected to return 2xx. Default /.'),
       stable: strings('JSON pointers that must exist and stay equal on every path, e.g. /plan/active.'), wait_seconds: WAIT },
     description: 'Start a fresh app per case and zone. Check endpoints one hour before, at and an hour after each boundary. No cookies or scenario. Merge retry into original arguments to repeat one failure.' },
-  { name: 'scan', title: 'Find time bugs in source code', readOnly: true, properties: { dir: str('Folder to read. Default: the current one.'), limit: num('At most this many places. Default 60.', { minimum: 1, maximum: 500 }) },
+  { name: 'scan', title: 'Find time bugs in source code', readOnly: true, properties: { dir: str('Folder to read. Default: the current one.'),
+      probe: str('Optional local GET path for reviewable journey suggestions. No query.'),
+      seed: num('Boundary sampling seed for the probe.', {minimum:0,maximum:4294967295}),
+      ttl_minutes: num('Known lifetime for expiry suggestions.', {minimum:2,maximum:525600}), limit: num('At most this many places. Default 60.', { minimum: 1, maximum: 500 }) },
     description: 'Start here. Reads JavaScript, TypeScript, Python and SQL and lists every place that depends on time: bugs that are certain, risks to prove, and promises to test. Also guesses how to start the app. Takes seconds and runs nothing.' },
   { name: 'open_app', title: 'Start an app on simulated time', required: ['command'], properties: { ...START, wait_seconds: WAIT },
     description: 'Starts a Node or Python app in a copy of its folder, with a clock that you control. Then use travel and request to see how it behaves on another date. Use this to reproduce or prove one time bug.' },
@@ -217,7 +220,7 @@ export class Toolbox {
           return before === undefined ? result : compare(before, result);
         });
       }
-      case 'scan': return scan(a.dir ?? '.', { limit: a.limit });
+      case 'scan': return scan(a.dir ?? '.', a);
       case 'open_app': {
         const o = options(a);
         return this.within('open', a.wait_seconds, tell, async (state) => {
