@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launch, run } from './runner.mjs';
 import { analyse } from './detect.mjs';
+import { contrast, experiment, planContrast } from './contrast.mjs';
 import { report, hint } from './report.mjs';
 import { scan } from './scan.mjs';
 import { after, moment, show, MOMENTS } from './clock.mjs';
@@ -81,6 +82,9 @@ export const TOOLS = [
     description: 'Start here. Reads JavaScript, TypeScript, Python and SQL and lists every place that depends on time: bugs that are certain, risks to prove, and promises to test. Also guesses how to start the app. Takes seconds and runs nothing.' },
   { name: 'open_app', title: 'Start an app on simulated time', required: ['command'], properties: { ...START, wait_seconds: WAIT },
     description: 'Starts a Node or Python app in a copy of its folder, with a clock that you control. Then use travel and request to see how it behaves on another date. Use this to reproduce or prove one time bug.' },
+  { name: 'contrast_journey', title: 'Isolate one elapsed-time change', required:['experiment'],
+    properties:{experiment, command:START.command, cwd:START.cwd, wait_seconds:WAIT},
+    description:'Omit command for a dry run. Otherwise repeat a single-zone journey in four fresh apps (A B B A), changing only one elapsed jump. Observe scalar fields on matching GETs. Differences need human review. REGRESSION requires a repeated check failure. Use disposable fixtures and authorized repeated writes.' },
   { name: 'run_steps', title: 'Run a compact sequence on an open app', required: ['steps'], properties: { app: APP, steps, wait_seconds: WAIT },
     description: 'Batch up to 64 ordered request and travel steps with shared cookies. Stops at the first failed check. Returns timestamps and statuses without bodies or logs. Earlier actions are not rolled back. Only send authorized requests.' },
   { name: 'watch_field', title: 'Find the first observed JSON change', required: ['path', 'field', 'by'], properties: { app: APP, ...watch, wait_seconds: WAIT },
@@ -93,11 +97,11 @@ export const TOOLS = [
   { name: 'close_app', title: 'Stop the app', properties: { app: APP }, description: 'Stops the app and removes its copy and its databases.' },
   { name: 'run_year', title: 'Run a whole year and report what breaks', required: ['command'], properties: { ...START, baseline: BASELINE, days: num('How far. Default 365.', { minimum: 1, maximum: 3700 }), probes: strings('Pages to visit every simulated day. Default: /'), scenario: str('File with daily actions and promises. Default: day365.scenario.mjs in the folder, if it exists.'), wait_seconds: WAIT },
     description: 'The full check. Runs the app through a year and reports crashes, failing pages, broken promises, missed or doubled jobs, new errors and growing memory. Every finding has the day, the place in the code, a hint and a command that checks it again fast.' },
-  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_steps, watch_field, reduce_journey, run_journey, run_matrix or run_year when that took longer than wait_seconds.' },
+  { name: 'wait', title: 'Wait for something that is still running', readOnly: true, required: ['id'], properties: { id: str('The id that the earlier call gave.'), wait_seconds: WAIT }, description: 'Gives the result of open_app, travel, run_steps, watch_field, contrast_journey, reduce_journey, run_journey, run_matrix or run_year when that took longer than wait_seconds.' },
 ].map(({ name, title, description, properties, required, readOnly }) => ({
   name, title, description, inputSchema: { type: 'object',
     properties: ['plan_journey', 'run_journey'].includes(name) ? { ...properties, recipe } : properties, ...(required ? { required } : {}), additionalProperties: false },
-  annotations: { title, readOnlyHint: !!readOnly, destructiveHint: name === 'reduce_journey', idempotentHint: !!readOnly, openWorldHint: false },
+  annotations: { title, readOnlyHint: !!readOnly, destructiveHint: ['reduce_journey','contrast_journey'].includes(name), idempotentHint: !!readOnly, openWorldHint: false },
 }));
 
 function options(a) {
@@ -249,6 +253,12 @@ export class Toolbox {
           this.apps.set(s.id, s);
           return { app: s.id, ...s.clock(), tz: app.rec.tz, url: `http://127.0.0.1:${app.port}`, copy: app.work, ...(app.databases.length ? { databases: app.databases.map((d) => d.url) } : app.rec.nativeClocks.length ? { databaseClockFiles: app.rec.nativeClocks } : {}), log: s.fresh(), next: 'Create what you want to follow with request, then travel.' };
         });
+      }
+      case 'contrast_journey': {
+        if (a.command === undefined) return planContrast(a.experiment);
+        const o = options(a);
+        return this.within('contrast', a.wait_seconds, tell, state =>
+          contrast(o, a.experiment, app => new Session('contrast',app), state, () => this.closed || signal?.aborted));
       }
       case 'run_steps':
       case 'watch_field':

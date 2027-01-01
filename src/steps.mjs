@@ -44,7 +44,7 @@ function validateRequest(a) {
   }
 }
 
-async function sample(s, a, saved) {
+async function sample(s, a, saved, index) {
   if (s.app.exited) throw new Error('The app has stopped.');
   const now = s.clock().now;
   const method = a.method ?? (a.body === undefined ? 'GET' : 'POST');
@@ -52,6 +52,7 @@ async function sample(s, a, saved) {
   s.jar.store(r.headers, s.app.now());
   s.mark();
   const result = { now, status: r.status };
+  s.observe?.(r, index);
   if (a.status === undefined ? r.status < 200 || r.status >= 300 : r.status !== a.status)
     result.error = r.error || `Expected ${a.status ?? '2xx'}`;
   else if (a.field || a.expect || a.stable) {
@@ -112,7 +113,7 @@ export async function runSteps(s, { steps }, progress) {
   for (const a of steps) {
     progress(`Step ${results.length + 1}/${steps.length}`);
     let row;
-    if (a.path) row = (await sample(s, a, saved)).result;
+    if (a.path) row = (await sample(s, a, saved, results.length)).result;
     else {
       const r = await s.travel(a);
       row = { now: r.now };

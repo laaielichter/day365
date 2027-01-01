@@ -52,6 +52,16 @@ For a changing field, use `watch_field` with `{"path":"/account","field":"/plan/
 
 Use `plan_matrix` or `npx day365 matrix --plan --year 2028` to see which boundaries occur. With a disposable database, run `run_matrix` or `npx day365 matrix --year 2028 --tz Europe/Amsterdam --probe /account --stable /plan/active -- node server.js`. Choose a public test path that must stay 2xx and a JSON pointer that must stay equal. Omit the field for status only. Every case starts a fresh copy without login or scenario. Check skipped cases and blocked hosts. Merge a failure’s `retry` into the original MCP arguments to verify a fix. Use live travel for authenticated flows.
 
+## Isolate a timing change
+
+Use contrast_journey with experiment containing journey, jump (one-based by
+step), alternative (e.g. 61m) and fields (scalar JSON pointers). Bracket the
+jump with identical GETs in one zone. Omit command to preview. Only run with
+authorized disposable data since writes may repeat four times. Supply command
+and cwd to run. Use wait for a pending id. Report REGRESSION with the failing
+step and both arms. DIFFERENCE needs review. Treat stableInControl as a
+hypothesis and incomplete runs as inconclusive. Rerun after a fix.
+
 ## Starting the app
 
 - Plain `node` or Python 3.9 or newer, with a time zone that has daylight saving. Turn off reloaders and debug mode.
