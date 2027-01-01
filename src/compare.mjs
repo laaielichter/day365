@@ -11,8 +11,43 @@ export function loadReport(file) {
   return data;
 }
 
+export function unpackJourney(r) {
+  const invalid = () => { throw new Error('Invalid journey evidence'); };
+  if (typeof r.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(r.fingerprint) ||
+      !Number.isInteger(r.steps) || r.steps < 1 || r.steps > 64 ||
+      !Array.isArray(r.results) || !r.results.length || r.results.length > 8) invalid();
+  const issues = [], zones = [], attempted = [], failed = [];
+  for (const row of r.results) {
+    if (!row || typeof row.tz !== 'string' || !row.tz || typeof row.ok !== 'boolean' ||
+        !Array.isArray(row.blockedHosts) || !Array.isArray(row.databaseClockFiles) ||
+        !Array.isArray(row.trace) || !row.trace.length || row.trace.length > r.steps ||
+        row.trace.some(s => typeof s?.now !== 'string' || !Number.isFinite(Date.parse(s.now)) ||
+          (s.status !== undefined && !Number.isInteger(s.status))) ||
+        row.trace.at(-1).now !== row.now || row.completed !== row.trace.length - Number(!row.ok)) invalid();
+    attempted.push(row.trace.length);
+    zones.push([row.tz, row.blockedHosts, row.databaseClockFiles]);
+    if (row.ok) {
+      if (row.completed !== r.steps || row.failure !== undefined || row.failedStep !== undefined) invalid();
+      continue;
+    }
+    const f = row.failure;
+    if (row.failedStep !== row.trace.length || typeof f?.error !== 'string' || !f.error ||
+        f.now !== row.now || f.status !== row.trace.at(-1).status) invalid();
+    failed.push(row.tz);
+    const item = { tz: row.tz, step: row.failedStep, field: f.field, error: f.error, status: f.status };
+    issues.push({ key: JSON.stringify(item), item });
+  }
+  if (new Set(zones.map(z => z[0])).size !== zones.length ||
+      !isDeepStrictEqual(failed, r.retryZones) || r.ok !== !failed.length) invalid();
+  return { type: 'journey', known: true, issues, attempted,
+    coverage: { fingerprint: r.fingerprint, steps: r.steps, zones } };
+}
+
 function unpack(r) {
   if (!r || typeof r.ok !== 'boolean') throw new Error('Expected a Day365 report');
+  if (r.schema === 'day365.checkpoint.v1' || r.schema === 'day365.resumed.v1')
+    throw new Error('FRESH_JOURNEY_REQUIRED: replay every zone before comparing a fix');
+  if (r.schema === 'day365.journey.v1') return unpackJourney(r);
   if (Array.isArray(r.findings) && Number.isInteger(r.days) && typeof r.tz === 'string') {
     const issues = r.findings.map(({ kind, title, day, level, where }) => {
       if (typeof title !== 'string' || typeof kind !== 'string' || !Number.isInteger(day) || !['break','warn','info'].includes(level))
@@ -44,7 +79,7 @@ function unpack(r) {
 
 export function compare(before, after) {
   const a = unpack(before), b = unpack(after);
-  if (a.type !== b.type) throw new Error('Compare two years or two matrices');
+  if (a.type !== b.type) throw new Error('Compare two years, two matrices or two journeys');
   const reasons = [];
   const matrix = a.matrix && b.matrix && {before:a.matrix.summary,after:b.matrix.summary};
   if (matrix && (matrix.before.gapCount || matrix.after.gapCount || matrix.after.stoppedEarly))
@@ -52,6 +87,8 @@ export function compare(before, after) {
   if (!a.known || !b.known) reasons.push('Missing coverage metadata. Generate both reports with Day365 0.7 or later.');
   if (!isDeepStrictEqual(a.coverage, b.coverage)) reasons.push('Test settings or simulated coverage differ.');
   if (b.through < a.through) reasons.push('The second run stopped earlier.');
+  if (a.attempted?.some((n, i) => b.attempted[i] < n))
+    reasons.push('The second journey stopped before a previously tested step.');
   const groups = new Map(), added = [], earlier = [], later = [], escalated = [], gone = [], unverified = [];
   const rank = { info: 0, warn: 1, break: 2 };
   for (const { key, item } of a.issues) {

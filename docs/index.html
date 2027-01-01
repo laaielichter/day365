@@ -167,7 +167,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
         <strong>UTC</strong><span id="journey-utc"></span>
       </div>
       <pre><code>npx day365 journey journey.json --plan
-npx day365 journey journey.json -- node server.js</code></pre>
+npx day365 journey journey.json -- node server.js &gt; before.json
+npx day365 journey journey.json --baseline before.json -- node server.js</code></pre>
       <p>Use a test endpoint without credentials. The file is created in this tab. The website sends no requests to your app.</p>
       <a href="https://github.com/laaielichter/day365#replay-an-api-journey-across-time-zones">Add a login and check more fields</a>
     </div>

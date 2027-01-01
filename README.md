@@ -70,6 +70,28 @@ The preview starts no app. It shows the local clock moving from 01:30 to 03:30 i
 
 [Build a journey in your browser](https://laaielichter.github.io/day365/#journey) or [read the demo file](https://github.com/laaielichter/day365/blob/main/demo/journey.json).
 
+### Resume between zones
+
+Use `journey account.json --max-zones 1 -- node server.js > part.json` to run one zone. Exit 3 means a checkpoint is ready. Continue with `journey account.json --resume part.json -- node server.js`. Keep the app revision and fixtures unchanged. [Read the handoff contract](docs/agent-testing.md#hand-off-a-journey-between-zones) before repeating writes. Verify fixes with fresh runs.
+
+### Check clock drift and counter changes
+
+From the repository checkout with Node 22.13+ try the [SQLite ledger](demo/ledger.json).
+It commits a row, adds a column, rolls back a second insert and reopens the file
+across a spring clock change. Use a disposable app copy.
+
+```sh
+cd demo
+node ../bin/day365.mjs journey ledger.json -- node ledger.mjs > before.json
+node ../bin/day365.mjs journey ledger.json --baseline before.json -- node ledger.mjs
+```
+
+- `"clock": {"/observed": 5000}` checks an integer epoch millisecond timestamp against the request start and end, allowing five seconds on either side. Use this for a current clock reading. A cached creation date should stay stable instead.
+- `"delta": {"/retries": {"min": 0, "max": 2}}` checks change since the preceding marked GET on the same path. The first marked GET saves a number. Mark each pointer at least twice. Bounds are inclusive and either bound may be omitted.
+- Preview `writes`, `elapsedMs` and the net `offsetChangeMinutes`. Requests consume real time between jumps. Use explicit offsets during repeated hours. Invalid calendar dates and missing local times in explicit targets fail before launch.
+
+Journey reports use `day365.journey.v1`. Each zone has an ordered time and status trace. Comparison checks a fingerprint of the ordered input, plans and explicit launch settings excluding the worktree directory. Keep JSON key order and the command stable. An earlier stop or changed coverage leaves missing failures unverified. A fingerprint cannot certify code, inherited environment, database contents or report authenticity. Keep synthetic inputs and evidence private.
+
 ## Did the fix introduce a regression?
 
 Keep a reference from the original app, then run the same checks after editing it. Pin the start and zone. Keep the reports private if the app prints secrets.
@@ -80,7 +102,7 @@ npx day365 --start 2028-01-01 --tz UTC --json -- node server.js > before.json
 npx day365 --start 2028-01-01 --tz UTC --baseline before.json -- node server.js
 ```
 
-Already have two reports? Use `npx day365 diff before.json after.json` or MCP `compare_reports` with `before` and `after` file paths. Both work offline without starting the app. For a fresh run, `run_year` and `run_matrix` accept a `baseline` path relative to the app folder. The CLI also accepts `matrix --baseline`. Save full JSON reports from 0.7 or later as references.
+Already have two reports? Use `npx day365 diff before.json after.json` or MCP `compare_reports` with `before` and `after` file paths. Both work offline without starting the app. For a fresh run, `run_year`, `run_journey` and `run_matrix` accept a `baseline` path relative to the app folder. The CLI also accepts `matrix --baseline`. Save full JSON reports from 0.7 or later as references.
 
 - **Exit 0** means no new, earlier or more severe findings. Check `currentOk` separately. Existing failures may remain.
 - **Exit 1** means a regression, including new warnings or informational findings. Inspect `added`, `earlier` and `escalated`. A failure moving from day 90 to day 30 appears under `earlier` with `wasDay: 90`.

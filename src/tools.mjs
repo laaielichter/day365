@@ -67,11 +67,13 @@ export const TOOLS = [
   { name: 'plan_journey', title: 'Preview an API journey across time zones', readOnly: true, required: ['journey'], properties: { journey },
     description: 'Validate the full sequence and preview local times, methods and paths without running the app. Review writes before running.' },
   { name: 'run_journey', title: 'Test an API journey across time zones', required: ['command','journey'],
-    properties: { ...MATRIX_START, journey, wait_seconds: WAIT },
+    properties: { ...MATRIX_START, journey, baseline: BASELINE, wait_seconds: WAIT,
+      max_zones: num('Run this many new zones before returning a CHECKPOINT. Default all.', {minimum:1, maximum:8}),
+      resume: str('Path relative to cwd to a trusted checkpoint. Same journey, command and app revision required. Never use to verify fixes.') },
     description: 'Run up to 64 request and time steps in each zone. Each zone gets a fresh app and cookie jar. Use expect for multiple JSON checks and stable for unchanged fields on repeated GETs. Stops at the first failure per zone. Use disposable data and authorized writes only.' },
   { name: 'compare_reports', title: 'Find regressions between two Day365 reports', readOnly: true, required: ['before','after'],
     properties: { before: str('Path to the reference JSON report.'), after: str('Path to the current JSON report.') },
-    description: 'Compare two run_year or two run_matrix report files offline. Highlights added, earlier and escalated findings. ok means comparable without regressions. Check currentOk for existing failures.' },
+    description: 'Compare two run_year, run_journey or run_matrix report files offline. Highlights added, earlier and escalated findings. ok means comparable without regressions. Check currentOk for existing failures.' },
   { name: 'plan_matrix', title: 'Preview calendar boundaries', readOnly: true, properties: CALENDAR,
     description: 'List local start, boundary and end times and skipped cases for run_matrix. Runs no app.' },
   { name: 'run_matrix', title: 'Test calendar boundaries across time zones', required: ['command'],
@@ -201,7 +203,7 @@ export class Toolbox {
   }
   /** Long work goes on after the answer, because many clients give up after a minute. */
   async within(kind, seconds, tell, work) {
-    const id = `${kind}-${++this.count}`, task = { state: 'starting' };
+    const id = `${kind}-${++this.count}`, task = { state: 'starting', tell };
     task.done = work((s) => { task.state = s; task.tell?.(s); }).then((value) => ({ value }), (error) => ({ error }));
     this.tasks.set(id, task);
     return this.wait(id, seconds, tell);
@@ -234,8 +236,14 @@ export class Toolbox {
       case 'plan_journey': return planJourney(a.journey);
       case 'run_journey': {
         const o = options(a);
-        return this.within('journey', a.wait_seconds, tell, state =>
-          runJourney(o, a.journey, app => new Session('journey', app), state));
+        const before = a.baseline === undefined ? undefined : loadReport(path.resolve(o.cwd, a.baseline));
+        if (before && (a.resume !== undefined || a.max_zones !== undefined)) throw new Error('FRESH_JOURNEY_REQUIRED');
+        const resume = a.resume === undefined ? undefined : path.resolve(o.cwd, a.resume);
+        if (before && before.schema !== 'day365.journey.v1') throw new Error('Expected a journey baseline');
+        return this.within('journey', a.wait_seconds, tell, async state => {
+          const result = await runJourney(o, a.journey, app => new Session('journey', app), state, { resume, maxZones:a.max_zones });
+          return before === undefined ? result : compare(before, result);
+        });
       }
       case 'compare_reports': return compare(loadReport(a.before), loadReport(a.after));
       case 'plan_matrix': return plan(a);

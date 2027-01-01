@@ -1,0 +1,9 @@
+{
+  "start": "2028-03-26T01:30",
+  "zones": ["Europe/Amsterdam", "UTC"],
+  "steps": [
+    { "path": "/ledger", "expect": { "/rows": 1, "/revision": 1 }, "stable": ["/created"], "clock": { "/created": 5000, "/observed": 5000 }, "delta": { "/observed": { "min": 3595000, "max": 3605000 } } },
+    { "by": "1h" },
+    { "path": "/ledger", "expect": { "/rows": 1, "/revision": 1 }, "stable": ["/created"], "clock": { "/observed": 5000 }, "delta": { "/observed": { "min": 3595000, "max": 3605000 } } }
+  ]
+}
