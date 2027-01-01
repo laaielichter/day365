@@ -87,19 +87,29 @@ def _start(address):
         replace(time, 'clock_gettime', lambda clk: clock_gettime_ns(clk) / 1e9)
 
     # datetime is written in C and keeps its own clock. Put new methods in the type itself, so that every
-    # library keeps seeing the same class. date.today and datetime.today already ask time.time.
+    # library keeps seeing the same class.
     def now(cls, tz=None):
         return cls.fromtimestamp(vnow() // 1000 / 1e6, tz)
 
     def utcnow(cls):
         return cls.fromtimestamp(vnow() // 1000 / 1e6, datetime.timezone.utc).replace(tzinfo=None)
-    for fn in (now, utcnow):
-        try: setattr(datetime.datetime, fn.__name__, classmethod(fn))
-        except TypeError: gc.get_referents(datetime.datetime.__dict__)[0][fn.__name__] = classmethod(fn)
-    try:
-        import ctypes
-        ctypes.pythonapi.PyType_Modified(ctypes.py_object(datetime.datetime))
-    except Exception: pass
+    # CPython 3.15 calls C time() for the exact date type. Keep fromtimestamp
+    # dispatch for datetime.today() and for user-defined date subclasses.
+    def today(cls):
+        return cls.fromtimestamp(vnow() / 1e9)
+
+    def install_methods(owner, *methods):
+        for fn in methods:
+            try: setattr(owner, fn.__name__, classmethod(fn))
+            except TypeError: gc.get_referents(owner.__dict__)[0][fn.__name__] = classmethod(fn)
+        try:
+            import ctypes
+            ctypes.pythonapi.PyType_Modified(ctypes.py_object(owner))
+        except Exception: pass
+
+    install_methods(datetime.datetime, now, utcnow)
+    if sys.version_info >= (3, 15):
+        install_methods(datetime.date, today)
 
     # ---- waiting ----
     def mark(at):

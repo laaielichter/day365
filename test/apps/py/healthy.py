@@ -58,12 +58,16 @@ def files():
     ages.append((time.time() - os.path.getmtime('note.txt')) / 86400); os.remove('note.txt')
 threading.Thread(target=files, daemon=True).start()
 
+class LocalDate(datetime.date): pass
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         db = sqlite3.connect(':memory:'); db.execute('create table t(a, at default CURRENT_TIMESTAMP)'); db.execute('insert into t(a) values (1)')
         sql = [db.execute('select at from t').fetchone()[0], *db.execute("select datetime('now'), date('now', '+1 day'), strftime('%s', 'now'), date('2027-01-31', '+1 month')").fetchone()]
         n = datetime.datetime.now()
-        b = json.dumps(dict(s, now=time.time(), days=(time.time() - start) / 86400, mono=(time.monotonic() - mono) / 86400, perf=(time.perf_counter() - perf) / 86400, local=n.isoformat(), utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), today=str(datetime.date.today()), same=type(n) is datetime.datetime, sql=sql, ages=ages)).encode()
+        b = json.dumps(dict(s, now=time.time(), days=(time.time() - start) / 86400, mono=(time.monotonic() - mono) / 86400, perf=(time.perf_counter() - perf) / 86400, local=n.isoformat(), utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), today=str(datetime.date.today()),
+            datetimeToday=str(datetime.datetime.today().date()), subclassToday=str(LocalDate.today()),
+            subclassPreserved=type(LocalDate.today()) is LocalDate, same=type(n) is datetime.datetime, sql=sql, ages=ages)).encode()
         self.send_response(200); self.send_header('content-length', str(len(b))); self.end_headers(); self.wfile.write(b)
 ThreadingHTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
