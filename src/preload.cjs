@@ -199,12 +199,36 @@ if (addr) {
     while (lo < hi) { const m = Math.floor((lo + hi + 1) / 2); if (segT[m % SEG] <= ms + 4) lo = m; else hi = m - 1; }
     return ms + segS[lo % SEG];
   };
+  // A kernel timestamp can fall on either side of a fast jump. Remember
+  // completed synchronous writes while the virtual clock is paused.
+  const writtenAt = new Map(), stat = fs.statSync, fstat = fs.fstatSync;
+  const identity = s => [s.dev, s.ino, s.mtimeMs, s.birthtimeMs, s.size].join(':');
+  function remember(file) {
+    try {
+      const s = typeof file === 'number' ? fstat(file) : stat(file);
+      if (!s.ino || !s.isFile()) return;
+      const key = identity(s);
+      writtenAt.delete(key);
+      if (writtenAt.size >= 4096) writtenAt.delete(writtenAt.keys().next().value);
+      writtenAt.set(key, frozen);
+    } catch { /* A successful write can outlive its path. Keep the segment fallback. */ }
+  }
   const fixStats = (s) => {
-    if (s && typeof s.mtimeMs === 'number') for (const k of ['atime', 'mtime', 'ctime', 'birthtime']) { const v = toVirtual(s[k + 'Ms']); s[k + 'Ms'] = v; s[k] = new R.Date(v); }
+    const pinned = writtenAt.size && s && typeof s.mtimeMs === 'number' ? writtenAt.get(identity(s)) : undefined;
+    if (s && typeof s.mtimeMs === 'number') for (const k of ['atime', 'mtime', 'ctime', 'birthtime']) { const v = k === 'mtime' && pinned !== undefined ? pinned : toVirtual(s[k + 'Ms']); s[k + 'Ms'] = v; s[k] = new R.Date(v); }
     return s;
   };
   const noteWrite = (o, keys) => { for (const k of keys) { const f = o[k]; if (typeof f === 'function') o[k] = function (...a) { wrote = true; return f.apply(this, a); }; } };
-  noteWrite(fs, ['writeFileSync', 'appendFileSync', 'copyFileSync', 'writeSync', 'writeFile', 'appendFile', 'copyFile', 'createWriteStream']);
+  for (const k of ['writeFileSync', 'appendFileSync', 'copyFileSync', 'writeSync']) {
+    const original = fs[k];
+    fs[k] = function (...args) {
+      wrote = true;
+      const result = original.apply(this,args);
+      if (frozen !== null && result !== 0) remember(args[k === 'copyFileSync' ? 1 : 0]);
+      return result;
+    };
+  }
+  noteWrite(fs, ['writeFile', 'appendFile', 'copyFile', 'createWriteStream']);
   noteWrite(fs.promises, ['writeFile', 'appendFile', 'copyFile', 'open']);
   for (const k of ['statSync', 'lstatSync', 'fstatSync']) { const o = fs[k]; fs[k] = function (...a) { return fixStats(o.apply(this, a)); }; }
   for (const k of ['stat', 'lstat', 'fstat']) {

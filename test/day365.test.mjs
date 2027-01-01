@@ -37,6 +37,16 @@ test('daylight saving: a 02:30 job is reported, a 12:00 job is not', async () =>
   assert.ok(Math.abs(s.ages - 3) < 0.01, `file age was ${s.ages} days`);
 });
 
+test('a file written by the last timer keeps its timestamp after the final jump', async () => {
+  const read = out();
+  await run({ ...base, command: node('file-age.cjs'), days: 1, control:false, scenario:keep('/') });
+  const result = JSON.parse(read());
+  for (const key of ['mtime','copy','log','direct'])
+    assert.ok(Math.abs(result[key]-result.written) < 1000, JSON.stringify(result));
+  assert.equal(result.changed,946684800000);
+  assert.equal(result.date,Math.trunc(result.mtime));
+});
+
 test('SQLite and started programs see the simulated date', { skip: Number(process.versions.node.split('.')[0]) < 22 ? 'needs node:sqlite' : false }, async () => {
   const read = out();
   const r = await run({ ...base, command: node('sqlite.mjs'), days: 60, probes: ['/'], scenario: keep('/') });
