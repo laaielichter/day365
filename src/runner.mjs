@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startDatabase } from './database/index.mjs';
 
@@ -171,7 +171,12 @@ export async function launch(opt, moveTime = true) {
 /** One pass. `moveTime:false` is the control run: same load, clock stays on day 0. */
 export async function simulate(opt, moveTime = true) {
   const { days = 365, probes = [], log = () => {} } = opt;
-  const app = await launch(opt, moveTime), { rec, request, work } = app;
+  const app = await launch(opt, moveTime), { rec, work } = app;
+  const routes = createHash('sha256');
+  const request = (method, url, ...args) => {
+    routes.update(JSON.stringify([app.day, method, url]));
+    return app.request(method, url, ...args);
+  };
   try {
     const scenario = opt.scenario ? await import(`${pathToFileURL(path.resolve(opt.scenario))}?${moveTime}${fs.statSync(opt.scenario).mtimeMs}`) : {};
     const ctx = { request, state: {}, control: !moveTime, get day() { return app.day; }, get now() { return new Date(rec.start + (moveTime ? app.day : 0) * DAY); }, work, port: app.port };
@@ -195,6 +200,7 @@ export async function simulate(opt, moveTime = true) {
     if (app.databases.length || (rec.events.some((e) => e.type === 'sqlite') && !otherDatabase(work))) rec.nativeClocks = [];
     if (app.exited) rec.exited = app.exited;
     if (scenario.finish) await scenario.finish(ctx);
+    rec.routeDigest = routes.digest('hex');
     return rec;
   } finally { await app.stop(); }
 }

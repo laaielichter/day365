@@ -81,6 +81,26 @@ test('the demo finds all four planted bugs, the same way twice', () => {
   for (const k of ['timer-overflow', 'promise: billed', 'promise: report', 'status']) assert.ok(a.some((x) => k.split(': ').every((w) => x.includes(w))), `${k} missing in ${a}`);
 });
 
+test('resource growth separates matching load from time and refuses a partial control', async () => {
+  const {analyse} = await import('../src/detect.mjs');
+  const sample = rate => ({
+    start:Date.UTC(2028,0,1), days:24, requests:25, events:[], logs:[], promises:[],
+    stats:Array.from({length:25}, (_,day)=>({day,heap:1e6+day*rate*500000,timers:5+day*rate*5})),
+    files:Array.from({length:25}, (_,day)=>({day,sizes:{'log1.txt':day*rate*100000}})),
+    probes:Array.from({length:25}, (_,day)=>({day,path:'/status',status:200,ms:day<12?5:5+rate*100})),
+  });
+  const kinds = (year,control) => analyse(year,control).map(f=>f.kind).sort();
+  const all = ['disk','memory','slow','timers'];
+  assert.deepEqual(kinds(sample(1), sample(0)),all);
+  assert.deepEqual(kinds(sample(1), sample(1)),[]);
+  assert.deepEqual(kinds(sample(0), sample(0)),[]);
+  assert.deepEqual(kinds(sample(3), sample(1)),all);
+  assert.deepEqual(kinds(sample(1), null),all);
+  assert.deepEqual(kinds(sample(1), {...sample(1),requests:24}),all);
+  assert.deepEqual(kinds(sample(1), {...sample(1),routeDigest:'changed'}),all);
+  assert.deepEqual(kinds(sample(1), {...sample(1),exited:{day:24}}),all);
+});
+
 test('--days needs a positive whole number', () => {
   const days = (n) => spawnSync(process.execPath, [path.join(root, 'bin/day365.mjs'), '--days', n, '--help'], { encoding: 'utf8' });
   for (const n of ['1.5', '-3', '0', 'Infinity', 'abc']) {
