@@ -16,8 +16,13 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         body = b'ok'
-        if self.path == '/out':
-            try: urllib.request.urlopen('http://example.com', timeout=5); body = b'reached'
+        if self.path in ('/out', '/via-proxy'):
+            # Ignore inherited proxy settings. Exercise each route explicitly.
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            request = urllib.request.Request('http://destination.invalid')
+            if self.path == '/via-proxy':
+                request.set_proxy('proxy.invalid:8080', 'http')
+            try: opener.open(request, timeout=5); body = b'reached'
             except OSError as e: body = str(e).encode()
         self.send_response(500 if time.time() > start + 20 * 86400 else 200); self.end_headers(); self.wfile.write(body)
 HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
