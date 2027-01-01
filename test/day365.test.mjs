@@ -26,6 +26,12 @@ test('a healthy app gets no findings, and every clock agrees', async () => {
   assert.equal(s.str, 'string'); assert.equal(s.inst, true);
 });
 
+test('monotonic samples never reverse and async cancellation wins at a shared deadline', async () => {
+  const read = out();
+  await run({ ...base, command: node('precision.cjs'), days: 1, control: false, scenario: keep('/') });
+  assert.deepEqual(JSON.parse(read()), { order: ['first', 'tick', 'promise'], backwards: 0 });
+});
+
 test('daylight saving: a 02:30 job is reported, a 12:00 job is not', async () => {
   const read = out();
   const r = await run({ ...base, command: node('misc.cjs'), days: 365, probes: ['/'], scenario: keep('/') });
