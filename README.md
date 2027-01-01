@@ -88,6 +88,8 @@ Already have two reports? Use `npx day365 diff before.json after.json` or MCP `c
 
 Year comparisons match kind, title and selected source locations. Matrix comparisons match the zone, boundary, check and failing sample. Changing a message or moving a source line can look like a new finding. Keep the same test data, environment and scenario contents. Day365 cannot verify those from a report. [Compare approaches for coding agents](https://github.com/laaielichter/day365/blob/main/docs/agent-testing.md).
 
+[Reduce a reproducible HTTP failure](docs/reduction.md) with `day365 reduce` or MCP `reduce_journey`. This repeats and modifies writes. Use only disposable synthetic fixtures.
+
 ## Run 49 operations in one agent call
 
 With an app already open, use `run_steps` to chain up to 64 requests and jumps. Cookies follow simulated time. For example, check a test session after six hours.
@@ -114,6 +116,12 @@ npx day365 close
 **When does it change?** Call `watch_field` with `{"path":"/account","field":"/plan/active","by":"24h","step":"1h"}`. It reads the field immediately and every simulated hour, including the end. A different value, missing field or non-2xx response stops the clock. Inspect `lastGood` and `firstBad`, then use `request` or `logs` for detail. Changes between samples can go unseen. Use a fixed interval of at least one minute, up to 2,000 intervals. CLI checks exit 1 on a failed assertion.
 
 In a local Node example with a stable flag and a 1,024-character filler field, 25 GETs and 24 jumps took 49 separate tool calls and 32,245 bytes of JSON results. The same schedule took one `run_steps` call (2,112 bytes) or one `watch_field` call (84 bytes). These counts exclude opening, closing and MCP framing. All three send 25 GETs. Slow calls may also need `wait`.
+
+## Does cache expiry lose data?
+
+[Compare two elapsed times](docs/controlled-time.md) in four fresh copies of
+a trusted test app. The demo checks a stable account ID at 59 and 61 minutes.
+It distinguishes expected cache expiry from a repeated failed check.
 
 ## Test a calendar boundary in three requests
 

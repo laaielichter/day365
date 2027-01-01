@@ -10,6 +10,8 @@ const help = `day365: fast-forward your Node or Python app through a year and se
 
   day365 [options] -- node server.js
   day365 [options] -- python app.py
+  day365 contrast experiment.json --plan   preview four controlled runs
+  day365 contrast experiment.json -- node app.js
   day365 demo         see it work on a small shop with four planted bugs
   day365 init         write a day365.scenario.mjs to fill in
   day365 scan [dir] --probe /account [--seed 42] [--ttl-minutes 60] --json
@@ -18,6 +20,8 @@ const help = `day365: fast-forward your Node or Python app through a year and se
                 [--probe /account] [--stable /plan/active] -- node server.js
        Repeat --tz, --case, --probe or --stable. --plan needs no command.
        Cases: month-end, feb-end, leap-day, new-year, clock-forward, clock-back
+  day365 reduce test.json -- node app.js    repeat synthetic writes in fresh apps
+  day365 replay test.json reduction.json [--plan] [-- node app.js]
   day365 journey --demo               replay the built-in leap day example
   day365 journey test.json --plan      preview steps and local dates
   day365 journey test.json -- node server.js
@@ -69,6 +73,21 @@ async function comparison(before, after) {
   await new Promise(resolve => process.stdout.write(JSON.stringify(result, null, 2) + '\n', resolve));
   process.exit(!result.comparable ? 2 : result.ok ? 0 : 1);
 }
+if (own[0] === 'contrast') {
+  const plan = own.length === 3 && own[2] === '--plan';
+  if (!own[1] || (plan ? command.length : own.length !== 2 || !command.length))
+    fail('Use contrast experiment.json --plan or contrast experiment.json -- node app.js');
+  const { Toolbox } = await import('../src/tools.mjs');
+  const box = new Toolbox({ patience:300 });
+  try {
+    if (!fs.statSync(own[1]).isFile() || fs.statSync(own[1]).size > 1048576) fail('Use an experiment file up to 1 MiB');
+    const experiment = JSON.parse(fs.readFileSync(own[1],'utf8'));
+    let result = await box.call('contrast_journey', plan ? {experiment} : {experiment,command});
+    while (result.running) result = await box.call('wait',{id:result.id});
+    await new Promise(resolve=>process.stdout.write(JSON.stringify(result,null,2)+'\n',resolve));
+    process.exit(plan || result.ok ? 0 : result.code === 'REGRESSION' ? 1 : 2);
+  } catch (e) { fail(e.message); }
+}
 if (own[0] === 'diff') {
   if (own.length !== 3 || command.length) fail('Use day365 diff before.json after.json');
   try { await comparison(loadReport(own[1]), loadReport(own[2])); } catch (e) { fail(e.message); }
@@ -89,6 +108,26 @@ const live = async (tool, args) => {
     process.exit(out.ok === false ? 1 : 0);
   } catch (e) { fail(e.message); }
 };
+if (own[0] === 'reduce' || own[0] === 'replay') {
+  const reducing = own[0] === 'reduce', plan = own[3] === '--plan';
+  if (own.length !== (reducing ? 2 : plan ? 4 : 3) || (plan ? command.length : !command.length))
+    fail('Use reduce test.json -- node app.js or replay test.json reduction.json --plan or -- node app.js');
+  const { Toolbox } = await import('../src/tools.mjs');
+  const box = new Toolbox({ patience: 86400 });
+  try {
+    const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const args = { journey:read(own[1]) };
+    if (!reducing) {
+      args.recipe = read(own[2])?.recipe;
+      if (!args.recipe) fail('Missing reduction recipe');
+    }
+    if (!plan) args.command = command;
+    let out = await box.call(reducing ? 'reduce_journey' : plan ? 'plan_journey' : 'run_journey', args);
+    while (out.running) out = await box.call('wait', { id:out.id });
+    await new Promise(resolve => process.stdout.write(JSON.stringify(out, null, 2) + '\n', resolve));
+    process.exit(out.ok === false ? 1 : 0);
+  } catch (e) { fail(e.message); }
+}
 const journeyMode = own[0] === 'journey';
 let journey;
 if (journeyMode) {

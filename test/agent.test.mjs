@@ -29,6 +29,90 @@ test('moments: month ends, clock changes and leap days', () => {
   assert.throws(() => moment('dst', now, 'UTC'), /no daylight saving/); assert.throws(() => after(now, 'soon', tz), /not a length of time/);
 });
 
+test('reduce isolates a timed failure and verifies it in a fresh app', {timeout: 90000}, async t => {
+  const c = client(t);
+  const cwd = folder({'app.cjs': `
+    let active = false;
+    const start = Date.now();
+    require('node:http').createServer(async (q,r) => {
+      if (q.url === '/setup') {
+        let data = '';
+        for await (const chunk of q) data += chunk;
+        active = JSON.parse(data).required === true;
+      }
+      r.end(JSON.stringify({ok:!(active && q.url === '/test' && Date.now()-start > 150000)}));
+    }).listen(process.env.PORT)`});
+  const journey = {start:'2028-01-01', zones:['UTC'], steps:[
+    {path:'/noise'}, {path:'/setup',body:{unused:'hidden',required:true}}, {by:'8m'},
+    {path:'/test',expect:{'/ok':true}}, {path:'/after'}
+  ]};
+  const command = [process.execPath,'app.cjs'];
+  const result = await c.call('reduce_journey',{cwd,command,journey,wait_seconds:80});
+  assert.equal(result.isError, undefined, result.content[0].text);
+  const {recipe,runs} = result.structuredContent;
+  assert.ok(runs <= 16);
+  assert.deepEqual(recipe.keep,[{step:2,omit:[0]},{step:3,minutes:3},{step:4}]);
+  assert.doesNotMatch(JSON.stringify(recipe),/hidden|unused/);
+  const replay = await c.call('run_journey',{cwd,command,journey,recipe});
+  assert.equal(replay.structuredContent.results[0].failedStep,3);
+  const plan = await c.call('plan_journey',{journey,recipe});
+  assert.equal(plan.structuredContent.requests,2);
+  const changed = await c.call('plan_journey',{journey:{...journey,start:'2029-01-01'},recipe});
+  assert.match(changed.content[0].text,/RECIPE_MISMATCH/);
+  await c.end();
+});
+
+test('reducer rejects flaky failures, healthy runs and cancellation', async () => {
+  const {reduce} = await import('../src/reduce.mjs');
+  const spec = {start:'2028-01-01',zones:['UTC'],steps:[{path:'/'}]};
+  const run = async () => ({results:[{ok:true}]});
+  let first = true;
+  const flaky = async () => {
+    if (!first) return run();
+    first=false;
+    return {results:[{failedStep:1,failure:{status:500,error:'Expected 2xx'}}]};
+  };
+  assert.equal((await reduce(spec,run)).code,'NO_FAILURE');
+  assert.equal((await reduce(spec,flaky)).code,'NOT_REPEATABLE');
+  await assert.rejects(reduce(spec,run,2,()=>true),/CANCELLED/);
+  await assert.rejects(reduce(spec,run,33),/2 to 32/);
+});
+
+test('reduce verifies a single jump and retains split jumps when callbacks depend on them', async () => {
+  const {reduce,materialize} = await import('../src/reduce.mjs');
+  const spec = {start:'2028-01-01', zones:['UTC'],
+    steps:[{path:'/warmup'},{by:'4m'},{path:'/check'},{by:'2m'},{path:'/session'}]};
+  const run = split => async ({steps}) => {
+    const jumps = steps.filter(x=>x.by).map(x=>parseInt(x.by,10));
+    const failed = jumps.reduce((a,b)=>a+b,0) >= 5 && (!split || jumps.length === 2);
+    return {results:[failed ? {failedStep:steps.length,failure:{status:503,error:'Expected 2xx'}} : {ok:true}]};
+  };
+  const joined = await reduce(spec,run(false));
+  assert.deepEqual(materialize(spec,joined.recipe).steps,[{by:'5m'},{path:'/session'}]);
+  const split = await reduce(spec,run(true));
+  assert.equal(materialize(spec,split.recipe).steps.length,3);
+  assert.throws(()=>materialize(spec,{...joined.recipe,keep:[{step:2,through:4,minutes:7},{step:5}]}),/INVALID_MINUTES/);
+  assert.throws(()=>materialize(spec,{...joined.recipe,keep:[{step:2,through:4,minutes:5},{step:4}]}),/INVALID_STEP/);
+  assert.throws(()=>materialize(spec,{...joined.recipe,keep:[{step:2,through:5,minutes:5}]}),/INVALID_RANGE/);
+});
+
+for (const name of ['reduce_journey','contrast_journey']) test('MCP cancellation reaches only the active ' + name, async () => {
+  const {createHandler} = await import('../src/mcp.mjs');
+  let signal;
+  const handler = createHandler(() => {}, {call: async (name, args, tell, abort) => {
+    signal = abort;
+    await new Promise(resolve => signal.addEventListener('abort', resolve));
+    return {};
+  }});
+  const pending = handler({jsonrpc:'2.0',id:7,method:'tools/call',params:{name}});
+  const cancel = requestId => handler({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId}});
+  await cancel(8);
+  assert.equal(signal.aborted,false);
+  await cancel(7);
+  assert.equal(signal.aborted,true);
+  await pending;
+});
+
 test('scan finds every planted time bug, and nothing certain in careful code', () => {
   const found = (d) => scan(d).found.map((f) => `${f.level} ${f.id} ${f.where}`);
   assert.deepEqual(found(demo).slice(0, 5), ['bug month-overflow shop.cjs:6', 'bug timer-overflow shop.cjs:11', 'risk long-timer shop.cjs:17', 'risk cron-dst shop.cjs:21', 'ask expiry shop.cjs:4']);
@@ -95,6 +179,59 @@ test('open, travel, request and close from a shell, with cookies on simulated ti
   assert.match(day365('travel', '1d'), /has stopped/);
   assert.ok(day365('logs', 'boom').log.length); assert.ok(day365('close').closed);
   assert.match(day365('logs'), /No app is open/);
+});
+
+test('contrast isolates a repeated assertion failure and keeps ordinary cache expiry informational', { timeout:120000 }, async t => {
+  const cmd = [bin,'contrast','contrast.json','--',process.execPath,'contrast.cjs'];
+  const bad = spawnSync(process.execPath,cmd,{cwd:demo,encoding:'utf8',timeout:60000});
+  assert.equal(bad.status,1,bad.stderr);
+  const proof = JSON.parse(bad.stdout);
+  assert.equal(proof.code,'REGRESSION');
+  assert.equal(proof.firstDifference,3);
+  assert.deepEqual(proof.changes[0].fields,['/cached','/id']);
+  assert.deepEqual(proof.evidence.map(r=>r.trace[2].field),[undefined,'/id','/id',undefined]);
+  assert.ok(!bad.stdout.includes('synthetic'));
+
+  const experiment = JSON.parse(fs.readFileSync(path.join(demo,'contrast.json')));
+  const c = client(t);
+  const preview = (await c.call('contrast_journey',{experiment})).structuredContent;
+  assert.equal(preview.requests,8);
+  assert.deepEqual(preview.order,['A','B','B','A']);
+  assert.match(preview.schedule[2].B,/03:31:00\+02:00/);
+  const args = {experiment,cwd:demo,command:[process.execPath,'contrast.cjs','--fixed'],wait_seconds:0};
+  const task = (await c.call('contrast_journey',args)).structuredContent;
+  const fixed = (await c.call('wait',{id:task.id,wait_seconds:100})).structuredContent;
+  assert.equal(fixed.code,'DIFFERENCE');
+  assert.equal(fixed.ok,true);
+  assert.deepEqual(fixed.stableInControl,['/cached','/id']);
+  assert.deepEqual(fixed.changes[0].fields,['/cached']);
+  await c.end();
+});
+
+test('contrast rejects confounded trials and invalid interventions', async () => {
+  const {planContrast,classify,contrast} = await import('../src/contrast.mjs');
+  const spec = JSON.parse(fs.readFileSync(path.join(demo,'contrast.json')));
+  for (const patch of [{jump:1},{alternative:'59m'},{alternative:'1mo'},{fields:['/x','/x']},
+    {alternative:'371d'},{journey:{...spec.journey,zones:['UTC','Asia/Tokyo']}}])
+    assert.throws(()=>planContrast({...spec,...patch}));
+  await assert.rejects(contrast({},spec,null,null,()=>true),/CONTRAST_CANCELLED/);
+  const plan = planContrast(spec);
+  const evaluate = alter => {
+    const runs = plan.order.map(arm=>({arm,limited:false,trace:plan.schedule.map(row=>({
+      step:row.step,now:row[arm],...(row.observed ? {status:200,values:[false,1]} : {}),
+    }))}));
+    for (const [i,r] of runs.entries()) alter(r.trace,r,i);
+    return classify(plan,runs).code;
+  };
+  assert.equal(evaluate(()=>{}),'SAME');
+  assert.equal(evaluate((t,r,i)=>{if (!i) t[2].values[1]++;}),'UNSTABLE');
+  assert.equal(evaluate((t,r)=>{if (r.arm==='B') t[0].values[1]++;}),'PREFIX_MISMATCH');
+  assert.equal(evaluate(t=>{t[0].values[0]=undefined;}),'MISSING_BASELINE');
+  assert.equal(evaluate(t=>{t[2].values[0]=undefined;}),'MISSING_FIELD');
+  assert.equal(evaluate(t=>{t[2].now=plan.schedule[2].A;}),'OVERLAPPING_WINDOWS');
+  assert.equal(evaluate((t,r)=>{r.limited=true;}),'INCOMPLETE_CLOCK');
+  assert.equal(evaluate(t=>{t[2].error='failed';}),'CONTROL_FAILED');
+  assert.equal(evaluate((t,r)=>{if (r.arm==='B') t.splice(1,2,{step:2,error:'stopped'});}),'INCOMPLETE_RUN');
 });
 
 test('an app started by a shell is stopped too', { skip: process.platform === 'win32', timeout: 60000 }, async () => {
