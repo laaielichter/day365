@@ -70,6 +70,10 @@ The preview starts no app. It shows the local clock moving from 01:30 to 03:30 i
 
 [Build a journey in your browser](https://laaielichter.github.io/day365/#journey) or [read the demo file](https://github.com/laaielichter/day365/blob/main/demo/journey.json).
 
+### Resume between zones
+
+Use `journey account.json --max-zones 1 -- node server.js > part.json` to run one zone. Exit 3 means a checkpoint is ready. Continue with `journey account.json --resume part.json -- node server.js`. Keep the app revision and fixtures unchanged. [Read the handoff contract](docs/agent-testing.md#hand-off-a-journey-between-zones) before repeating writes. Verify fixes with fresh runs.
+
 ### Check clock drift and counter changes
 
 From the repository checkout with Node 22.13+ try the [SQLite ledger](demo/ledger.json).

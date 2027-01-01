@@ -38,6 +38,8 @@ Use `plan_journey` with a `journey` object containing a fixed ISO `start`, a lis
 
 Check several fields in one GET with `"expect":{"/active":true,"/plan":"paid"}`. Add `"stable":["/id"]` to both GETs on either side of a jump to catch identity changes. Each zone gets a fresh session. Diagnose the first failing step per zone, then put `retryZones` into `zones` for a focused rerun. Rerun all zones before declaring success. Never commit credentials or tokens.
 
+Limit a batch with `run_journey.max_zones`. When `code` is `CHECKPOINT`, save the complete structured result privately and pass its path as `resume` in the same revision. Review pending zones and existing failures. Never reuse partial or resumed reports as proof of a fix.
+
 Use `clock` for current epoch millisecond readings with an explicit tolerance. Use `delta` for bounded counter changes on repeated GETs. Establish the bounds from the app contract. Inspect planned write indices and offset changes. Keep the original JSON and full zone list for comparison. Traces record step times and statuses only.
 
 ## Verify a fix against a baseline

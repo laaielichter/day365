@@ -10,7 +10,7 @@ export function loadReport(file) {
   return data;
 }
 
-function unpackJourney(r) {
+export function unpackJourney(r) {
   const invalid = () => { throw new Error('Invalid journey evidence'); };
   if (typeof r.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(r.fingerprint) ||
       !Number.isInteger(r.steps) || r.steps < 1 || r.steps > 64 ||
@@ -44,6 +44,8 @@ function unpackJourney(r) {
 
 function unpack(r) {
   if (!r || typeof r.ok !== 'boolean') throw new Error('Expected a Day365 report');
+  if (r.schema === 'day365.checkpoint.v1' || r.schema === 'day365.resumed.v1')
+    throw new Error('FRESH_JOURNEY_REQUIRED: replay every zone before comparing a fix');
   if (r.schema === 'day365.journey.v1') return unpackJourney(r);
   if (Array.isArray(r.findings) && Number.isInteger(r.days) && typeof r.tz === 'string') {
     const issues = r.findings.map(({ kind, title, day, level, where }) => {

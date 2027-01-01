@@ -338,3 +338,50 @@ test('reject invalid clock and delta contracts before writes', async () => {
       {delta:{'/x':{max:2}}}, {delta:{'/x':{minimum:2}}}])
     assert.throws(() => planJourney({...spec,steps:[{path:'/write',body:{}},{path:'/',...invalid}]}), /clock|delta/);
 });
+
+test('checkpoint resumes only pending zones and retains earlier failures across copies', {timeout:60000}, async t => {
+  const app = `require('node:http').createServer((q,r) => {
+    if (q.url === '/write' && process.env.TZ === 'UTC') r.statusCode = 409;
+    r.end('{}');
+  }).listen(process.env.PORT);`;
+  const journey = { start:'2028-01-01', zones:['UTC','Europe/Amsterdam','America/New_York'],
+    steps:[{path:'/write',method:'POST',body:{value:'synthetic-input'}}] };
+  const files = {'app.cjs':app,'flow.json':JSON.stringify(journey)};
+  const first = folder(files), second = folder(files);
+  const command = [process.execPath,'app.cjs'];
+  const cli = (cwd,...flags) => spawnSync(process.execPath,
+    [bin,'journey','flow.json',...flags,'--',...command],{cwd,encoding:'utf8'});
+  const start = cli(first,'--max-zones','1');
+  assert.equal(start.status,3,start.stderr);
+  const partial = JSON.parse(start.stdout);
+  assert.equal(partial.ok,false);
+  assert.equal(partial.code,'CHECKPOINT');
+  assert.deepEqual(partial.retryZones,['UTC']);
+  assert.deepEqual(partial.pendingZones,journey.zones.slice(1));
+  assert.doesNotMatch(start.stdout,/synthetic-input/);
+  const save = data => fs.writeFileSync(path.join(second,'part.json'),JSON.stringify(data));
+  save(partial);
+  const c = client(t);
+  const args = {command,journey,cwd:second,resume:'part.json',max_zones:1};
+  const middle = await c.call('run_journey',args,{progressToken:'checkpoint'});
+  assert.equal(middle.isError,undefined,middle.content[0].text);
+  assert.deepEqual(c.notes.filter(n=>n.params.progressToken==='checkpoint' && n.params.message.startsWith('Starting '))
+    .map(n=>n.params.message),['Starting Europe/Amsterdam']);
+  const next = middle.structuredContent;
+  assert.deepEqual(next.pendingZones,['America/New_York']);
+  save(next);
+  const end = cli(second,'--resume','part.json');
+  assert.equal(end.status,1,end.stderr);
+  const report = JSON.parse(end.stdout);
+  assert.deepEqual(report.resumedZones,journey.zones.slice(0,2));
+  assert.deepEqual(report.results.map(r=>r.ok),[false,true,true]);
+  const {compare} = await import('../src/compare.mjs');
+  for (const data of [partial,report]) assert.throws(()=>compare(data,data),/FRESH_JOURNEY_REQUIRED/);
+  const changed = await c.call('run_journey',{...args,journey:{...journey,start:'2028-01-02'}});
+  assert.match(changed.content[0].text,/CHECKPOINT_MISMATCH/);
+  save({...partial,pendingZones:[]});
+  assert.match(cli(second,'--resume','part.json').stderr,/CHECKPOINT_CORRUPT/);
+  assert.match(cli(second,'--max-zones','0').stderr,/INVALID_ZONE_LIMIT/);
+  assert.match(cli(second,'--resume','missing.json').stderr,/CHECKPOINT_UNREADABLE/);
+  await c.end();
+});
