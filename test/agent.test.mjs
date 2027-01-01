@@ -212,6 +212,71 @@ test('diff gates new and earlier failures, keeps known failures and refuses cove
   await c.end();
 });
 
+test('matrix coverage refuses false fixes when a sample disappears or a check cannot run', async t => {
+  const {compare} = await import('../src/compare.mjs');
+  const {plan} = await import('../src/matrix.mjs');
+  const fixture = plan({year:2028,zones:['Australia/Lord_Howe'],cases:['clock-back']}).runs[0];
+  const paths = ['/account','/other'];
+  const samples = [fixture.start,fixture.boundary,fixture.end].flatMap(now=>paths.map(path=>({path,now,status:200})));
+  const clean = {year:2028,total:1,failed:0,ok:true,checks:{paths,fields:['/id','/active']},skipped:[],
+    results:[{...fixture,samples,failures:[],ok:true,blockedHosts:[],databaseClockFiles:[]}]};
+  const failure = (index, status) => {
+    const r = structuredClone(clean), row = r.results[0], s = row.samples[index];
+    r.failed = 1;
+    row.ok = r.ok = false;
+    s.status = status;
+    row.failures.push({now:s.now,path:s.path,...(status === 200 ?
+      {field:'/id',error:'Changed since first sample'} : {status,error:'Expected 2xx'})});
+    return r;
+  };
+  const broken = failure(2,200);
+  const partial = structuredClone(clean);
+  partial.results[0].samples.splice(2,1);
+  const lost = compare(broken,partial);
+  assert.equal(lost.comparable,false);
+  assert.equal(lost.gone.length,0);
+  assert.equal(lost.unverified.length,1);
+  assert.deepEqual(lost.matrixCoverage.after.gaps,[{row:0,probe:0,phase:'boundary',code:'MISSING'}]);
+  const duplicate = structuredClone(clean);
+  duplicate.results[0].samples[2] = samples[0];
+  assert.equal(compare(broken,duplicate).ok,false);
+  const stopped = structuredClone(clean);
+  stopped.failed = 1;
+  stopped.ok = stopped.results[0].ok = false;
+  stopped.results[0].samples.length = 2;
+  stopped.results[0].failures.push({now:fixture.start,error:'App stopped'});
+  assert.equal(compare(broken,stopped).comparable,false);
+  assert.equal(compare(stopped,clean).gone.length,1);
+  const reordered = structuredClone(clean);
+  reordered.results[0].samples.reverse();
+  assert.equal(compare(broken,reordered).comparable,false);
+  const healthy = compare(broken,clean);
+  assert.equal(healthy.gone.length,1);
+  assert.equal(healthy.matrixCoverage.after.comparisons,8);
+  assert.equal(healthy.ok,true);
+  const masked = compare(broken,failure(0,503));
+  assert.equal(masked.added.length,1);
+  assert.equal(masked.gone.length,0);
+  assert.equal(masked.unverified.length,1);
+  assert.equal(masked.matrixCoverage.after.comparisons,4);
+  assert.equal(compare(broken,failure(2,503)).unverified.length,1);
+  assert.equal(compare(broken,failure(3,503)).gone.length,1);
+  assert.equal(compare(failure(0,503),clean).gone.length,1);
+  const missing = failure(0,200);
+  missing.results[0].failures[0].error = 'Missing JSON field';
+  assert.equal(compare(broken,missing).unverified.length,1);
+  const invalid = structuredClone(clean);
+  invalid.results[0].samples[0].status = 500;
+  assert.equal(compare(broken,invalid).comparable,false);
+  const dir = folder({before:JSON.stringify(broken),after:JSON.stringify(partial)});
+  const diff = spawnSync(process.execPath,[bin,'diff','before','after'],{cwd:dir,encoding:'utf8'});
+  assert.equal(diff.status,2,diff.stderr);
+  const c = client(t);
+  const result = await c.call('compare_reports',{before:path.join(dir,'before'),after:path.join(dir,'after')});
+  assert.deepEqual(result.structuredContent,JSON.parse(diff.stdout));
+  await c.end();
+});
+
 test('matrix compares on the fly and rejects dropped checks', async t => {
   const cwd = folder({ 'app.cjs': `require('node:http').createServer((q,r) => r.end('{"ok":true}')).listen(process.env.PORT)` });
   const args = ['matrix','--year','2028','--case','leap-day','--tz','UTC','--stable','/ok'];

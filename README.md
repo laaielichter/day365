@@ -135,6 +135,10 @@ Each case starts a fresh app copy. Day365 sends a GET one hour before the bounda
 
 The default is all six cases in UTC, Amsterdam and New York for the current UTC year. Repeat flags for up to 8 zones, 8 paths and 12 fields. Unavailable dates appear in `skipped`. Exit codes are 0 for success, 1 for failed checks and 2 for setup errors, including an empty run.
 
+When comparing matrices, inspect [matrixCoverage](docs/matrix-coverage.md).
+If the first GET returns 503, a later 200 cannot establish that an ID stayed
+stable. The previous finding stays in `unverified` until the check can run.
+
 **MCP** uses `plan_matrix` for the preview and `run_matrix` for the checks. For example, pass this to `run_matrix` and merge a failing row’s `retry` into the same arguments after a fix.
 
 ```json

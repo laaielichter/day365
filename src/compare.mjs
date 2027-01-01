@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { matrixCoverage } from './matrix-coverage.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 export function loadReport(file) {
@@ -36,7 +37,7 @@ function unpack(r) {
       }
     }
     const coverage = { year: r.year, cases, checks: r.checks, skipped: r.skipped };
-    return { type: 'matrix', issues, coverage, known: !!r.checks };
+    return { type: 'matrix', issues, coverage, known: !!r.checks, matrix: r.checks && matrixCoverage(r) };
   }
   throw new Error('Expected a run_year or run_matrix JSON report');
 }
@@ -45,6 +46,9 @@ export function compare(before, after) {
   const a = unpack(before), b = unpack(after);
   if (a.type !== b.type) throw new Error('Compare two years or two matrices');
   const reasons = [];
+  const matrix = a.matrix && b.matrix && {before:a.matrix.summary,after:b.matrix.summary};
+  if (matrix && (matrix.before.gapCount || matrix.after.gapCount || matrix.after.stoppedEarly))
+    reasons.push('Incomplete or inconsistent matrix samples. Inspect matrixCoverage.');
   if (!a.known || !b.known) reasons.push('Missing coverage metadata. Generate both reports with Day365 0.7 or later.');
   if (!isDeepStrictEqual(a.coverage, b.coverage)) reasons.push('Test settings or simulated coverage differ.');
   if (b.through < a.through) reasons.push('The second run stopped earlier.');
@@ -63,8 +67,11 @@ export function compare(before, after) {
     if (item.day > previous.day) later.push({ ...item, wasDay: previous.day });
     if (rank[item.level] > rank[previous.level]) escalated.push({ ...item, wasLevel: previous.level });
   }
-  for (const group of groups.values()) for (const item of group) (reasons.length ? unverified : gone).push(item);
+  for (const group of groups.values()) for (const item of group) {
+    const unknown = reasons.length || (matrix && !b.matrix.covers(item));
+    (unknown ? unverified : gone).push(item);
+  }
   const comparable = reasons.length === 0;
-  return { ok: comparable && !added.length && !earlier.length && !escalated.length, currentOk: after.ok,
+  return { ...(matrix ? {matrixCoverage:matrix} : {}), ok: comparable && !unverified.length && !added.length && !earlier.length && !escalated.length, currentOk: after.ok,
     type: b.type, comparable, reasons, matched, added, earlier, later, escalated, gone, unverified };
 }
